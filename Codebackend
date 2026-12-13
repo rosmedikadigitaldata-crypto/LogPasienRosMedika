@@ -1,0 +1,1479 @@
+/**
+ * ============================================================================
+ * ROS EVENT MONITORING SYSTEM — GOOGLE APPS SCRIPT BACKEND (/backend/Code.gs)
+ * ============================================================================
+ * Arsitektur Performa Tinggi & Zero-Delay:
+ * 1. Two-Tier Hot Cache (CacheService + Google Sheets):
+ *    - Pembacaan polling (get_ros00_snapshot, get_activated_events, staff_heartbeat)
+ *      dilayani langsung dari CacheService (~30-50ms) tanpa membuka ulang Sheet.
+ *    - Penulisan data pasien (save_record, save_batch_records, update_record)
+ *      menggunakan LockService singkat + appendRow / bulk setValues + pembaruan
+ *      cache instan agar data langsung muncul di Log Pasien tanpa delay.
+ * 2. Auto-Provisioning Database & Folder Drive:
+ *    - Otomatis membuat Google Spreadsheet ("ROS - Database Log Pasien & Event")
+ *      dan Folder Google Drive ("ROS_Dokumentasi_Pasien") jika belum tersedia.
+ * 3. Kompatibel 100% dengan Deployment GitHub Repository (clasp) & GitHub Pages.
+ *
+ * Contoh konfigurasi backend/appsscript.json untuk deployment via GitHub (clasp):
+ * {
+ *   "timeZone": "Asia/Jakarta",
+ *   "dependencies": {},
+ *   "exceptionLogging": "STACKDRIVER",
+ *   "runtimeVersion": "V8",
+ *   "webapp": {
+ *     "executeAs": "USER_DEPLOYING",
+ *     "access": "ANYONE_ANONYMOUS"
+ *   }
+ * }
+ * ============================================================================
+ */
+
+// ============================================================================
+// 1. KONFIGURASI NAMA SHEET, FOLDER DRIVE & CACHE KEYS
+// ============================================================================
+const CONFIG = {
+  SPREADSHEET_NAME: 'ROS - Database Log Pasien & Event Monitoring',
+  DRIVE_ROOT_FOLDER_NAME: 'ROS_Dokumentasi_Pasien',
+  PROP_SPREADSHEET_ID: 'ROS_SPREADSHEET_ID_V1',
+  PROP_DRIVE_FOLDER_ID: 'ROS_DRIVE_FOLDER_ID_V1',
+  PROP_ACTIVE_STAFF_JSON: 'ROS_ACTIVE_STAFF_STATE_V1',
+  PROP_KICKED_DEVICES_JSON: 'ROS_KICKED_DEVICES_STATE_V1',
+
+  SHEET_RECORDS: 'Records',
+  SHEET_EVENTS: 'ActivatedEvents',
+  SHEET_CUSTOM_ICD: 'ICD10_Custom',
+
+  CACHE_KEY_RECORDS: 'ROS_HOT_RECORDS_V1',
+  CACHE_KEY_EVENTS: 'ROS_HOT_EVENTS_V1',
+  CACHE_KEY_ICD: 'ROS_HOT_ICD_V1',
+  CACHE_KEY_STAFF: 'ROS_HOT_STAFF_V1',
+  CACHE_KEY_KICKED: 'ROS_HOT_KICKED_V1',
+
+  CACHE_TTL_SECONDS: 21600, // 6 jam (batas maksimum CacheService GAS)
+  STAFF_ONLINE_TTL_MS: 90000 // 90 detik toleransi heartbeat petugas
+};
+
+const RECORD_HEADERS = [
+  'No',
+  'ID Rekam Medis',
+  'Timestamp (WIB)',
+  'Nama Event',
+  'Venue',
+  'Posko Before',
+  'Posko After',
+  'Fase Posko Aktif',
+  'Kotak Obat',
+  'Nama Penonton',
+  'Umur',
+  'Jenis Kelamin',
+  'Domisili',
+  'Kategori Tiket',
+  'Diagnosis / Keluhan',
+  'Mekanisme Kejadian',
+  'TTV Awal',
+  'TTV Ke-2',
+  'Treatment / Tindakan',
+  'Nama Obat',
+  'Jumlah Obat',
+  'Catatan / Kondisi Akhir',
+  'Petugas ID',
+  'Nama Petugas',
+  'Status Rujukan',
+  'Tujuan Rujukan',
+  'Waktu Rujukan',
+  'Foto Kejadian (Drive URL)',
+  'RAW_JSON'
+];
+
+const EVENT_HEADERS = [
+  'Nama Event',
+  'Venue',
+  'Tanggal Event',
+  'Fase Posko Aktif',
+  'Waktu Aktivasi (WIB)',
+  'RAW_JSON'
+];
+
+const ICD_HEADERS = [
+  'Kode ICD-10',
+  'Kelompok',
+  'Istilah Lengkap',
+  'Deskripsi',
+  'Ditambahkan Pada (WIB)',
+  'RAW_JSON'
+];
+
+// ============================================================================
+// 2. ENTRY POINTS HTTP WEB APP (doGet, doPost, doOptions)
+// ============================================================================
+
+/**
+ * Menangani HTTP GET (Sinkronisasi Event Aktif, Snapshot ROS00, Healthcheck)
+ */
+function doGet(e) {
+  try {
+    const params = (e && e.parameter) || {};
+    const action = String(params.action || 'health').trim();
+
+    if (action === 'get_activated_events') {
+      const activatedEvents = getActivatedEventsFast_();
+      const customIcdList = getCustomIcdFast_();
+      return jsonResponse_({
+        ok: true,
+        activatedEvents: activatedEvents,
+        customIcdList: customIcdList,
+        serverTimeWib: getWibTimestamp_()
+      });
+    }
+
+    if (action === 'get_ros00_snapshot') {
+      const activatedEvents = getActivatedEventsFast_();
+      const records = getRecordsFast_();
+      const customIcdList = getCustomIcdFast_();
+      const activeStaff = getPrunedActiveStaff_();
+      const recordedEvents = buildRecordedEventsSummary_(activatedEvents, records);
+
+      return jsonResponse_({
+        ok: true,
+        activatedEvents: activatedEvents,
+        records: records,
+        activeStaff: activeStaff,
+        recordedEvents: recordedEvents,
+        customIcdList: customIcdList,
+        serverTimeWib: getWibTimestamp_()
+      });
+    }
+
+    if (action === 'get_records' || action === 'get_staff_snapshot') {
+      const eventFilter = String(params.eventName || '').trim();
+      const venueFilter = String(params.venue || '').trim();
+      const allRecords = getRecordsFast_();
+      const filtered = filterRecordsByContext_(allRecords, eventFilter, venueFilter);
+
+      return jsonResponse_({
+        ok: true,
+        activatedEvents: getActivatedEventsFast_(),
+        records: filtered,
+        customIcdList: getCustomIcdFast_(),
+        serverTimeWib: getWibTimestamp_()
+      });
+    }
+
+    return jsonResponse_({
+      ok: true,
+      service: 'ROS Event Monitoring Backend',
+      status: 'ONLINE',
+      serverTimeWib: getWibTimestamp_()
+    });
+  } catch (err) {
+    return jsonResponse_({
+      ok: false,
+      error: String(err && err.message ? err.message : err)
+    });
+  }
+}
+
+/**
+ * Menangani HTTP POST (Input Pasien, Batch Input, Edit, Rujuk, Upload Foto, Event Setting)
+ */
+function doPost(e) {
+  try {
+    const rawBody = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
+    const payload = JSON.parse(rawBody);
+    const action = String(payload.action || '').trim();
+
+    // ------------------------------------------------------------------------
+    // A. HEARTBEAT & LOGIN PETUGAS (ROS01 - ROS30) — ZERO-SHEET IN-MEMORY
+    // ------------------------------------------------------------------------
+    if (action === 'staff_heartbeat' || action === 'staff_login') {
+      return handleStaffHeartbeat_(payload);
+    }
+
+    if (action === 'staff_logout') {
+      return handleStaffLogout_(payload);
+    }
+
+    // ------------------------------------------------------------------------
+    // B. INPUT REKAM MEDIS TUNGGAL (ULTRA-FAST APPEND + HOT CACHE)
+    // ------------------------------------------------------------------------
+    if (action === 'save_record' || action === 'add_record' || action === 'create_record') {
+      return handleSaveSingleRecord_(payload);
+    }
+
+    // ------------------------------------------------------------------------
+    // C. BATCH INPUT REKAM MEDIS (BULK WRITE SEKALI JALAN)
+    // ------------------------------------------------------------------------
+    if (
+      action === 'save_batch_records' ||
+      action === 'batch_save_records' ||
+      action === 'add_batch_records'
+    ) {
+      return handleSaveBatchRecords_(payload);
+    }
+
+    // ------------------------------------------------------------------------
+    // D. UPDATE / EDIT / RUJUK / TTV KE-2 REKAM MEDIS PASIEN
+    // ------------------------------------------------------------------------
+    if (
+      action === 'update_record' ||
+      action === 'edit_record' ||
+      action === 'refer_patient' ||
+      action === 'rujuk_patient'
+    ) {
+      return handleUpdateRecord_(payload);
+    }
+
+    // ------------------------------------------------------------------------
+    // E. HAPUS REKAM MEDIS PASIEN (ROS00)
+    // ------------------------------------------------------------------------
+    if (action === 'delete_record' || action === 'remove_record') {
+      return handleDeleteRecord_(payload);
+    }
+
+    // ------------------------------------------------------------------------
+    // F. UNGGAH & HAPUS FOTO DOKUMENTASI KEJADIAN (GOOGLE DRIVE)
+    // ------------------------------------------------------------------------
+    if (action === 'upload_incident_photo') {
+      return handleUploadIncidentPhoto_(payload);
+    }
+
+    if (action === 'delete_incident_photo') {
+      return handleDeleteIncidentPhoto_(payload);
+    }
+
+    // ------------------------------------------------------------------------
+    // G. PENGATURAN EVENT & VENUE (ROS00)
+    // ------------------------------------------------------------------------
+    if (
+      action === 'activate_event' ||
+      action === 'switch_posko' ||
+      action === 'toggle_posko_phase' ||
+      action === 'update_posko_phase' ||
+      action === 'deactivate_event' ||
+      action === 'remove_activated_event' ||
+      action === 'save_activated_events'
+    ) {
+      return handleEventSettingMutation_(action, payload);
+    }
+
+    // ------------------------------------------------------------------------
+    // H. KICK PERANGKAT PETUGAS & END INPUT DATA (ROS00)
+    // ------------------------------------------------------------------------
+    if (action === 'kick_device' || action === 'kick_staff' || action === 'terminate_staff') {
+      return handleKickDevice_(payload);
+    }
+
+    if (
+      action === 'end_input_data' ||
+      action === 'end_all_sessions' ||
+      action === 'close_all_events'
+    ) {
+      return handleEndInputData_();
+    }
+
+    // ------------------------------------------------------------------------
+    // I. DIREKTORI ICD-10 TAMBAHAN (ROS00)
+    // ------------------------------------------------------------------------
+    if (
+      action === 'add_custom_icd' ||
+      action === 'save_custom_icd' ||
+      action === 'upsert_custom_icd' ||
+      action === 'delete_custom_icd' ||
+      action === 'remove_custom_icd'
+    ) {
+      return handleCustomIcdMutation_(action, payload);
+    }
+
+    return jsonResponse_({
+      ok: false,
+      error: 'Action tidak dikenali: ' + action
+    });
+  } catch (err) {
+    return jsonResponse_({
+      ok: false,
+      error: String(err && err.message ? err.message : err)
+    });
+  }
+}
+
+/**
+ * Preflight CORS handler
+ */
+function doOptions() {
+  return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+}
+
+// ============================================================================
+// 3. HANDLER INPUT & MANAJEMEN DATA PASIEN (ZERO-DELAY ENGINE)
+// ============================================================================
+
+/**
+ * Menyimpan 1 data pasien baru secara instan:
+ * - Memakai LockService singkat agar aman saat 30 petugas input bersamaan.
+ * - Langsung memperbarui CacheService dan menulis 1 baris baru ke Sheet.
+ */
+function handleSaveSingleRecord_(payload) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  try {
+    const rawRec = payload.record || payload;
+    if (!rawRec || typeof rawRec !== 'object') {
+      return jsonResponse_({ ok: false, error: 'Payload record tidak valid.' });
+    }
+
+    const record = normalizePatientRecord_(rawRec);
+    const records = getRecordsFast_();
+    const existingIdx = records.findIndex(function (r) {
+      return r.id === record.id;
+    });
+
+    const sheet = getOrCreateSheet_(CONFIG.SHEET_RECORDS, RECORD_HEADERS);
+
+    if (existingIdx >= 0) {
+      records[existingIdx] = Object.assign({}, records[existingIdx], record, {
+        updatedAtMs: Date.now()
+      });
+      saveRecordsToCache_(records);
+      upsertRecordRowInSheet_(sheet, records[existingIdx], existingIdx + 1);
+      return jsonResponse_({
+        ok: true,
+        record: records[existingIdx],
+        serverTimeWib: getWibTimestamp_()
+      });
+    }
+
+    const rowNumber = records.length + 1;
+    records.push(record);
+    saveRecordsToCache_(records);
+
+    // Append tunggal ke Google Sheet (O(1) super cepat)
+    sheet.appendRow(buildRecordSheetRow_(record, rowNumber));
+
+    return jsonResponse_({
+      ok: true,
+      record: record,
+      serverTimeWib: getWibTimestamp_()
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Menyimpan banyak pasien sekaligus (Batch Input) dalam satu operasi bulk write.
+ */
+function handleSaveBatchRecords_(payload) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(6000);
+  try {
+    const incomingList = Array.isArray(payload.records) ? payload.records : [];
+    if (incomingList.length === 0) {
+      return jsonResponse_({ ok: false, error: 'Daftar batch pasien kosong.' });
+    }
+
+    const records = getRecordsFast_();
+    const sheet = getOrCreateSheet_(CONFIG.SHEET_RECORDS, RECORD_HEADERS);
+    const normalizedBatch = [];
+    const rowsToAppend = [];
+
+    for (let i = 0; i < incomingList.length; i++) {
+      const rec = normalizePatientRecord_(incomingList[i]);
+      const exists = records.some(function (r) {
+        return r.id === rec.id;
+      });
+      if (!exists) {
+        records.push(rec);
+        normalizedBatch.push(rec);
+        rowsToAppend.push(buildRecordSheetRow_(rec, records.length));
+      }
+    }
+
+    if (rowsToAppend.length > 0) {
+      saveRecordsToCache_(records);
+      const startRow = Math.max(2, sheet.getLastRow() + 1);
+      sheet.getRange(startRow, 1, rowsToAppend.length, RECORD_HEADERS.length).setValues(rowsToAppend);
+    }
+
+    return jsonResponse_({
+      ok: true,
+      count: normalizedBatch.length,
+      records: normalizedBatch,
+      serverTimeWib: getWibTimestamp_()
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Memperbarui data pasien (Edit ROS00, Rujuk RS, atau TTV Ke-2) tanpa menghilangkan
+ * field lain seperti foto dokumentasi.
+ */
+function handleUpdateRecord_(payload) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  try {
+    const incoming = payload.record || payload;
+    const targetId = String(incoming.id || payload.recordId || '').trim();
+    if (!targetId) {
+      return jsonResponse_({ ok: false, error: 'ID Rekam Medis tidak ditemukan.' });
+    }
+
+    const records = getRecordsFast_();
+    const idx = records.findIndex(function (r) {
+      return r.id === targetId;
+    });
+
+    const baseRec = idx >= 0 ? records[idx] : {};
+    const merged = normalizePatientRecord_(
+      Object.assign({}, baseRec, incoming, {
+        id: targetId,
+        incidentPhotos: Array.isArray(incoming.incidentPhotos)
+          ? incoming.incidentPhotos
+          : Array.isArray(baseRec.incidentPhotos)
+          ? baseRec.incidentPhotos
+          : [],
+        updatedAtMs: Date.now()
+      })
+    );
+
+    if (idx >= 0) {
+      records[idx] = merged;
+    } else {
+      records.push(merged);
+    }
+
+    saveRecordsToCache_(records);
+
+    const sheet = getOrCreateSheet_(CONFIG.SHEET_RECORDS, RECORD_HEADERS);
+    const displayNo = idx >= 0 ? idx + 1 : records.length;
+    upsertRecordRowInSheet_(sheet, merged, displayNo);
+
+    return jsonResponse_({
+      ok: true,
+      record: merged,
+      serverTimeWib: getWibTimestamp_()
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Menghapus permanen satu data pasien berdasarkan ID.
+ */
+function handleDeleteRecord_(payload) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  try {
+    const targetId = String(payload.recordId || payload.id || '').trim();
+    if (!targetId) {
+      return jsonResponse_({ ok: false, error: 'ID pasien wajib diisi untuk penghapusan.' });
+    }
+
+    const records = getRecordsFast_();
+    const filtered = records.filter(function (r) {
+      return r.id !== targetId;
+    });
+    saveRecordsToCache_(filtered);
+
+    const sheet = getOrCreateSheet_(CONFIG.SHEET_RECORDS, RECORD_HEADERS);
+    const rowIndex = findRecordRowIndexById_(sheet, targetId);
+    if (rowIndex > 1) {
+      sheet.deleteRow(rowIndex);
+    }
+
+    return jsonResponse_({
+      ok: true,
+      deletedId: targetId,
+      serverTimeWib: getWibTimestamp_()
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ============================================================================
+// 4. HANDLER DOKUMENTASI FOTO KEJADIAN (GOOGLE DRIVE INTEGRASI PENUH)
+// ============================================================================
+
+/**
+ * Mengunggah foto kejadian (Base64 Data URL) ke Google Drive dengan izin akses
+ * publik (ANYONE_WITH_LINK) agar thumbnail & lightbox selalu tampil utuh.
+ */
+function handleUploadIncidentPhoto_(payload) {
+  const recordId = String(payload.recordId || '').trim();
+  const photoId = String(payload.photoId || 'PHOTO-' + Date.now()).trim();
+  const eventName = String(payload.eventName || 'Event_ROS').trim();
+  const venue = String(payload.venue || 'Venue_ROS').trim();
+  const fileName = String(payload.fileName || photoId + '.jpg').trim();
+  const dataUrl = String(payload.dataUrl || '').trim();
+
+  if (!dataUrl || dataUrl.indexOf('base64,') === -1) {
+    return jsonResponse_({ ok: false, error: 'Data gambar base64 tidak valid.' });
+  }
+
+  const parts = dataUrl.split('base64,');
+  const headerPart = parts[0] || '';
+  const base64Body = parts[1] || '';
+  const mimeMatch = headerPart.match(/data:([^;]+);/);
+  const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+
+  const decodedBytes = Utilities.base64Decode(base64Body);
+  const blob = Utilities.newBlob(decodedBytes, mimeType, fileName);
+
+  const targetFolder = getOrCreateEventDriveFolder_(eventName, venue);
+  const driveFile = targetFolder.createFile(blob);
+  driveFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+
+  const fileId = driveFile.getId();
+  const uploadedAt = getWibTimestamp_();
+
+  const photoMeta = {
+    id: photoId,
+    driveFileId: fileId,
+    name: fileName,
+    url: 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w1600',
+    fallbackUrl: 'https://lh3.googleusercontent.com/d/' + fileId + '=w1600',
+    driveWebUrl: 'https://drive.google.com/file/d/' + fileId + '/view?usp=sharing',
+    uploadedAt: uploadedAt
+  };
+
+  // Sinkronkan metadata foto ke record pasien di Cache & Google Sheet
+  if (recordId) {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(5000);
+    try {
+      const records = getRecordsFast_();
+      const idx = records.findIndex(function (r) {
+        return r.id === recordId;
+      });
+      if (idx >= 0) {
+        if (!Array.isArray(records[idx].incidentPhotos)) {
+          records[idx].incidentPhotos = [];
+        }
+        const existingPhotoIdx = records[idx].incidentPhotos.findIndex(function (p) {
+          return p.id === photoId;
+        });
+        if (existingPhotoIdx >= 0) {
+          records[idx].incidentPhotos[existingPhotoIdx] = photoMeta;
+        } else {
+          records[idx].incidentPhotos.push(photoMeta);
+        }
+        records[idx].updatedAtMs = Date.now();
+        saveRecordsToCache_(records);
+
+        const sheet = getOrCreateSheet_(CONFIG.SHEET_RECORDS, RECORD_HEADERS);
+        upsertRecordRowInSheet_(sheet, records[idx], idx + 1);
+      }
+    } finally {
+      lock.releaseLock();
+    }
+  }
+
+  return jsonResponse_({
+    ok: true,
+    photo: photoMeta,
+    serverTimeWib: uploadedAt
+  });
+}
+
+/**
+ * Menghapus foto kejadian dari record pasien dan memindahkannya ke Trash Drive.
+ */
+function handleDeleteIncidentPhoto_(payload) {
+  const recordId = String(payload.recordId || '').trim();
+  const photoId = String(payload.photoId || '').trim();
+  if (!recordId || !photoId) {
+    return jsonResponse_({ ok: false, error: 'recordId dan photoId wajib diisi.' });
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  try {
+    const records = getRecordsFast_();
+    const idx = records.findIndex(function (r) {
+      return r.id === recordId;
+    });
+
+    if (idx >= 0 && Array.isArray(records[idx].incidentPhotos)) {
+      const targetPhoto = records[idx].incidentPhotos.find(function (p) {
+        return String(p.id) === photoId;
+      });
+      if (targetPhoto && targetPhoto.driveFileId) {
+        try {
+          DriveApp.getFileById(targetPhoto.driveFileId).setTrashed(true);
+        } catch (driveErr) {}
+      }
+
+      records[idx].incidentPhotos = records[idx].incidentPhotos.filter(function (p) {
+        return String(p.id) !== photoId;
+      });
+      records[idx].updatedAtMs = Date.now();
+      saveRecordsToCache_(records);
+
+      const sheet = getOrCreateSheet_(CONFIG.SHEET_RECORDS, RECORD_HEADERS);
+      upsertRecordRowInSheet_(sheet, records[idx], idx + 1);
+    }
+
+    return jsonResponse_({
+      ok: true,
+      serverTimeWib: getWibTimestamp_()
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ============================================================================
+// 5. HANDLER HEARTBEAT PETUGAS, KICK DEVICE & EVENT SETTING (ROS00)
+// ============================================================================
+
+/**
+ * Heartbeat petugas setiap 10 detik: berjalan murni di memori (Cache + Properties)
+ * agar 30 petugas tidak membebani kuota Google Sheets.
+ */
+function handleStaffHeartbeat_(payload) {
+  const username = String(payload.username || '').trim().toUpperCase();
+  const deviceId = String(payload.deviceId || '').trim();
+  const eventName = String(payload.eventName || '').trim();
+  const venue = String(payload.venue || '').trim();
+
+  if (!username) {
+    return jsonResponse_({ ok: false, error: 'Username petugas kosong.' });
+  }
+
+  const kickedMap = getKickedDevicesMap_();
+  if (deviceId && kickedMap[deviceId]) {
+    return jsonResponse_({
+      ok: true,
+      kicked: true,
+      serverTimeWib: getWibTimestamp_()
+    });
+  }
+
+  const staffList = getPrunedActiveStaff_();
+  const sessionKey = deviceId || username;
+  const entry = {
+    username: username,
+    staffName: String(payload.staffName || username).trim(),
+    eventName: eventName,
+    venue: venue,
+    poskoBefore: String(payload.poskoBefore || '').trim(),
+    poskoAfter: String(payload.poskoAfter || '').trim(),
+    deviceId: deviceId,
+    lastSeenAt: Date.now(),
+    lastSeenWib: getWibTimestamp_()
+  };
+
+  const existingIdx = staffList.findIndex(function (s) {
+    return (s.deviceId && s.deviceId === sessionKey) || (!s.deviceId && s.username === username);
+  });
+
+  if (existingIdx >= 0) {
+    staffList[existingIdx] = entry;
+  } else {
+    staffList.push(entry);
+  }
+  saveActiveStaffState_(staffList);
+
+  const allRecords = getRecordsFast_();
+  const contextRecords = filterRecordsByContext_(allRecords, eventName, venue);
+
+  return jsonResponse_({
+    ok: true,
+    kicked: false,
+    activatedEvents: getActivatedEventsFast_(),
+    records: contextRecords,
+    customIcdList: getCustomIcdFast_(),
+    serverTimeWib: getWibTimestamp_()
+  });
+}
+
+function handleStaffLogout_(payload) {
+  const username = String(payload.username || '').trim().toUpperCase();
+  const deviceId = String(payload.deviceId || '').trim();
+  const staffList = getPrunedActiveStaff_().filter(function (s) {
+    if (deviceId && s.deviceId) return s.deviceId !== deviceId;
+    return s.username !== username;
+  });
+  saveActiveStaffState_(staffList);
+  return jsonResponse_({ ok: true, serverTimeWib: getWibTimestamp_() });
+}
+
+/**
+ * Mematikan sesi perangkat petugas tertentu dari dashboard ROS00.
+ */
+function handleKickDevice_(payload) {
+  const targetUsername = String(payload.username || '').trim().toUpperCase();
+  const targetDeviceId = String(payload.deviceId || '').trim();
+
+  const staffList = getPrunedActiveStaff_();
+  const kickedMap = getKickedDevicesMap_();
+  const remaining = [];
+
+  for (let i = 0; i < staffList.length; i++) {
+    const st = staffList[i];
+    const matchByDevice = targetDeviceId && st.deviceId === targetDeviceId;
+    const matchByUser = targetUsername && st.username === targetUsername;
+    if (matchByDevice || matchByUser) {
+      if (st.deviceId) kickedMap[st.deviceId] = Date.now();
+    } else {
+      remaining.push(st);
+    }
+  }
+
+  if (targetDeviceId) kickedMap[targetDeviceId] = Date.now();
+
+  saveKickedDevicesMap_(kickedMap);
+  saveActiveStaffState_(remaining);
+
+  return jsonResponse_({
+    ok: true,
+    activeStaff: remaining,
+    serverTimeWib: getWibTimestamp_()
+  });
+}
+
+/**
+ * Mengakhiri seluruh input data event (End Input Data dari ROS00):
+ * Menutup semua sesi petugas aktif dan menonaktifkan seluruh konfigurasi event.
+ */
+function handleEndInputData_() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  try {
+    const staffList = getPrunedActiveStaff_();
+    const kickedMap = getKickedDevicesMap_();
+    for (let i = 0; i < staffList.length; i++) {
+      if (staffList[i].deviceId) {
+        kickedMap[staffList[i].deviceId] = Date.now();
+      }
+    }
+    saveKickedDevicesMap_(kickedMap);
+    saveActiveStaffState_([]);
+
+    saveActivatedEventsFast_([]);
+    return jsonResponse_({
+      ok: true,
+      activatedEvents: [],
+      activeStaff: [],
+      serverTimeWib: getWibTimestamp_()
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Mengelola aktivasi event & venue, switch Posko Before <-> Posko After, dan penonaktifan.
+ */
+function handleEventSettingMutation_(action, payload) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  try {
+    let list = getActivatedEventsFast_();
+
+    if (action === 'save_activated_events' && Array.isArray(payload.activatedEvents)) {
+      list = payload.activatedEvents.map(normalizeActivatedEvent_);
+    } else if (action === 'activate_event') {
+      const item = normalizeActivatedEvent_(payload.eventConfig || payload);
+      if (!item.eventName || !item.venue) {
+        return jsonResponse_({ ok: false, error: 'Nama Event dan Venue wajib diisi.' });
+      }
+      const idx = list.findIndex(function (e) {
+        return e.eventName === item.eventName && e.venue === item.venue;
+      });
+      if (idx >= 0) {
+        list[idx] = item;
+      } else {
+        list.push(item);
+      }
+    } else if (
+      action === 'switch_posko' ||
+      action === 'toggle_posko_phase' ||
+      action === 'update_posko_phase'
+    ) {
+      const evName = String(payload.eventName || '').trim();
+      const ven = String(payload.venue || '').trim();
+      const idx =
+        typeof payload.index === 'number'
+          ? payload.index
+          : list.findIndex(function (e) {
+              return e.eventName === evName && e.venue === ven;
+            });
+
+      if (idx >= 0 && list[idx]) {
+        const requestedPhase = String(payload.activePoskoPhase || '').trim();
+        list[idx].activePoskoPhase =
+          requestedPhase === 'before' || requestedPhase === 'after'
+            ? requestedPhase
+            : list[idx].activePoskoPhase === 'after'
+            ? 'before'
+            : 'after';
+      }
+    } else if (action === 'deactivate_event' || action === 'remove_activated_event') {
+      const evName = String(payload.eventName || '').trim();
+      const ven = String(payload.venue || '').trim();
+      if (typeof payload.index === 'number' && list[payload.index]) {
+        list.splice(payload.index, 1);
+      } else {
+        list = list.filter(function (e) {
+          return !(e.eventName === evName && e.venue === ven);
+        });
+      }
+    }
+
+    saveActivatedEventsFast_(list);
+    return jsonResponse_({
+      ok: true,
+      activatedEvents: list,
+      serverTimeWib: getWibTimestamp_()
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Mengelola Direktori ICD-10 tambahan oleh ROS00.
+ */
+function handleCustomIcdMutation_(action, payload) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  try {
+    let list = getCustomIcdFast_();
+
+    if (action === 'delete_custom_icd' || action === 'remove_custom_icd') {
+      const code = String(payload.code || '').trim().toUpperCase();
+      list = list.filter(function (item) {
+        return String(item.code || '').toUpperCase() !== code;
+      });
+    } else {
+      const incoming = payload.icd || payload;
+      const code = String(incoming.code || '').trim().toUpperCase();
+      const name = String(incoming.name || '').trim();
+      if (!code) {
+        return jsonResponse_({ ok: false, error: 'Kode ICD-10 wajib diisi.' });
+      }
+      const term = String(incoming.term || '[' + code + '] ' + name).trim();
+      const entry = {
+        code: code,
+        group: String(incoming.group || 'Umum').trim(),
+        term: term,
+        name: name || term,
+        desc: String(incoming.desc || 'Kode ICD-10 ditambahkan oleh ROS00.').trim(),
+        isCustomRos00: true,
+        addedAtWib: getWibTimestamp_()
+      };
+
+      const idx = list.findIndex(function (item) {
+        return String(item.code || '').toUpperCase() === code;
+      });
+      if (idx >= 0) {
+        list[idx] = entry;
+      } else {
+        list.push(entry);
+      }
+    }
+
+    saveCustomIcdFast_(list);
+    return jsonResponse_({
+      ok: true,
+      customIcdList: list,
+      serverTimeWib: getWibTimestamp_()
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ============================================================================
+// 6. FAST CACHE + GOOGLE SHEETS STORAGE LAYER
+// ============================================================================
+
+function getRecordsFast_() {
+  const cache = CacheService.getScriptCache();
+  const cached = cache.get(CONFIG.CACHE_KEY_RECORDS);
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) return parsed;
+    } catch (e) {}
+  }
+
+  const sheet = getOrCreateSheet_(CONFIG.SHEET_RECORDS, RECORD_HEADERS);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) {
+    saveRecordsToCache_([]);
+    return [];
+  }
+
+  const rawColIndex = RECORD_HEADERS.length;
+  const values = sheet.getRange(2, 1, lastRow - 1, rawColIndex).getValues();
+  const records = [];
+
+  for (let i = 0; i < values.length; i++) {
+    const row = values[i];
+    const jsonStr = String(row[rawColIndex - 1] || '').trim();
+    if (jsonStr) {
+      try {
+        const recObj = JSON.parse(jsonStr);
+        if (recObj && recObj.id) {
+          records.push(normalizePatientRecord_(recObj));
+          continue;
+        }
+      } catch (e) {}
+    }
+    // Fallback rekonstruksi dari kolom tabel jika RAW_JSON diedit manual di Sheet
+    const fallbackId = String(row[1] || '').trim();
+    if (fallbackId) {
+      records.push(
+        normalizePatientRecord_({
+          id: fallbackId,
+          timestampWib: String(row[2] || ''),
+          eventName: String(row[3] || ''),
+          venue: String(row[4] || ''),
+          poskoBefore: String(row[5] || ''),
+          poskoAfter: String(row[6] || ''),
+          activePoskoPhase: String(row[7] || '').toLowerCase().indexOf('after') >= 0 ? 'after' : 'before',
+          boxObat: String(row[8] || 'BOX 01'),
+          namaPenonton: String(row[9] || ''),
+          umur: String(row[10] || ''),
+          jenisKelamin: String(row[11] || 'Laki-laki'),
+          domisili: String(row[12] || ''),
+          kategoriTiket: String(row[13] || ''),
+          jenisPenyakit: String(row[14] || ''),
+          mekanisme: String(row[15] || ''),
+          treatment: String(row[18] || ''),
+          namaObat: String(row[19] || ''),
+          jumlahObat: String(row[20] || ''),
+          catatan: String(row[21] || ''),
+          submittedBy: String(row[22] || ''),
+          submittedByName: String(row[23] || ''),
+          isReferred: String(row[24] || '').toLowerCase().indexOf('rujuk') >= 0,
+          rujukDestination: String(row[25] || ''),
+          rujukTimestampWib: String(row[26] || '')
+        })
+      );
+    }
+  }
+
+  saveRecordsToCache_(records);
+  return records;
+}
+
+function saveRecordsToCache_(records) {
+  try {
+    const serialized = JSON.stringify(records);
+    // CacheService maksimum 100KB per key
+    if (serialized.length < 95000) {
+      CacheService.getScriptCache().put(
+        CONFIG.CACHE_KEY_RECORDS,
+        serialized,
+        CONFIG.CACHE_TTL_SECONDS
+      );
+    } else {
+      CacheService.getScriptCache().remove(CONFIG.CACHE_KEY_RECORDS);
+    }
+  } catch (e) {}
+}
+
+function getActivatedEventsFast_() {
+  const cache = CacheService.getScriptCache();
+  const cached = cache.get(CONFIG.CACHE_KEY_EVENTS);
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) return parsed;
+    } catch (e) {}
+  }
+
+  const sheet = getOrCreateSheet_(CONFIG.SHEET_EVENTS, EVENT_HEADERS);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) {
+    cache.put(CONFIG.CACHE_KEY_EVENTS, '[]', CONFIG.CACHE_TTL_SECONDS);
+    return [];
+  }
+
+  const values = sheet.getRange(2, 1, lastRow - 1, EVENT_HEADERS.length).getValues();
+  const list = [];
+  for (let i = 0; i < values.length; i++) {
+    const row = values[i];
+    const evName = String(row[0] || '').trim();
+    const ven = String(row[1] || '').trim();
+    if (!evName || !ven) continue;
+    list.push(
+      normalizeActivatedEvent_({
+        eventName: evName,
+        venue: ven,
+        eventDate: formatCellDateIso_(row[2]),
+        activePoskoPhase: String(row[3] || '').trim().toLowerCase() === 'after' ? 'after' : 'before',
+        activatedAt: String(row[4] || '')
+      })
+    );
+  }
+
+  cache.put(CONFIG.CACHE_KEY_EVENTS, JSON.stringify(list), CONFIG.CACHE_TTL_SECONDS);
+  return list;
+}
+
+function saveActivatedEventsFast_(list) {
+  const normalized = (Array.isArray(list) ? list : []).map(normalizeActivatedEvent_);
+  CacheService.getScriptCache().put(
+    CONFIG.CACHE_KEY_EVENTS,
+    JSON.stringify(normalized),
+    CONFIG.CACHE_TTL_SECONDS
+  );
+
+  const sheet = getOrCreateSheet_(CONFIG.SHEET_EVENTS, EVENT_HEADERS);
+  const lastRow = sheet.getLastRow();
+  if (lastRow >= 2) {
+    sheet.getRange(2, 1, lastRow - 1, EVENT_HEADERS.length).clearContent();
+  }
+
+  if (normalized.length > 0) {
+    const rows = normalized.map(function (item) {
+      return [
+        item.eventName,
+        item.venue,
+        item.eventDate,
+        item.activePoskoPhase,
+        item.activatedAt,
+        JSON.stringify(item)
+      ];
+    });
+    sheet.getRange(2, 1, rows.length, EVENT_HEADERS.length).setValues(rows);
+  }
+}
+
+function getCustomIcdFast_() {
+  const cache = CacheService.getScriptCache();
+  const cached = cache.get(CONFIG.CACHE_KEY_ICD);
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) return parsed;
+    } catch (e) {}
+  }
+
+  const sheet = getOrCreateSheet_(CONFIG.SHEET_CUSTOM_ICD, ICD_HEADERS);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) {
+    cache.put(CONFIG.CACHE_KEY_ICD, '[]', CONFIG.CACHE_TTL_SECONDS);
+    return [];
+  }
+
+  const values = sheet.getRange(2, 1, lastRow - 1, ICD_HEADERS.length).getValues();
+  const list = [];
+  for (let i = 0; i < values.length; i++) {
+    const row = values[i];
+    const jsonStr = String(row[5] || '').trim();
+    if (jsonStr) {
+      try {
+        const obj = JSON.parse(jsonStr);
+        if (obj && obj.code) {
+          list.push(obj);
+          continue;
+        }
+      } catch (e) {}
+    }
+    const code = String(row[0] || '').trim().toUpperCase();
+    if (code) {
+      list.push({
+        code: code,
+        group: String(row[1] || 'Umum'),
+        term: String(row[2] || ''),
+        desc: String(row[3] || ''),
+        isCustomRos00: true
+      });
+    }
+  }
+
+  cache.put(CONFIG.CACHE_KEY_ICD, JSON.stringify(list), CONFIG.CACHE_TTL_SECONDS);
+  return list;
+}
+
+function saveCustomIcdFast_(list) {
+  const safeList = Array.isArray(list) ? list : [];
+  CacheService.getScriptCache().put(
+    CONFIG.CACHE_KEY_ICD,
+    JSON.stringify(safeList),
+    CONFIG.CACHE_TTL_SECONDS
+  );
+
+  const sheet = getOrCreateSheet_(CONFIG.SHEET_CUSTOM_ICD, ICD_HEADERS);
+  const lastRow = sheet.getLastRow();
+  if (lastRow >= 2) {
+    sheet.getRange(2, 1, lastRow - 1, ICD_HEADERS.length).clearContent();
+  }
+
+  if (safeList.length > 0) {
+    const rows = safeList.map(function (item) {
+      return [
+        item.code || '',
+        item.group || 'Umum',
+        item.term || '',
+        item.desc || '',
+        item.addedAtWib || getWibTimestamp_(),
+        JSON.stringify(item)
+      ];
+    });
+    sheet.getRange(2, 1, rows.length, ICD_HEADERS.length).setValues(rows);
+  }
+}
+
+// ============================================================================
+// 7. HELPER GOOGLE SHEETS ROW OPERATIONS & NORMALISASI DATA
+// ============================================================================
+
+function getOrCreateSpreadsheet_() {
+  const active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active) return active;
+
+  const props = PropertiesService.getScriptProperties();
+  const savedId = props.getProperty(CONFIG.PROP_SPREADSHEET_ID);
+  if (savedId) {
+    try {
+      return SpreadsheetApp.openById(savedId);
+    } catch (e) {}
+  }
+
+  const created = SpreadsheetApp.create(CONFIG.SPREADSHEET_NAME);
+  props.setProperty(CONFIG.PROP_SPREADSHEET_ID, created.getId());
+  return created;
+}
+
+function getOrCreateSheet_(sheetName, headers) {
+  const ss = getOrCreateSpreadsheet_();
+  let sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#13224E').setFontColor('#FFFFFF');
+    sheet.setFrozenRows(1);
+  } else if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#13224E').setFontColor('#FFFFFF');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function findRecordRowIndexById_(sheet, recordId) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return -1;
+  const finder = sheet
+    .getRange(2, 2, lastRow - 1, 1)
+    .createTextFinder(String(recordId))
+    .matchEntireCell(true);
+  const foundCell = finder.findNext();
+  return foundCell ? foundCell.getRow() : -1;
+}
+
+function upsertRecordRowInSheet_(sheet, record, displayNo) {
+  const rowIndex = findRecordRowIndexById_(sheet, record.id);
+  const rowValues = buildRecordSheetRow_(record, displayNo);
+  if (rowIndex > 1) {
+    sheet.getRange(rowIndex, 1, 1, RECORD_HEADERS.length).setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+  }
+}
+
+function buildRecordSheetRow_(rec, displayNo) {
+  const ttv = rec.ttv || {};
+  const ttv2 = rec.ttvAddOn || null;
+  const ttv1Text = [
+    ttv.td ? 'TD:' + ttv.td : '',
+    ttv.nadi ? 'N:' + ttv.nadi : '',
+    ttv.rr ? 'RR:' + ttv.rr : '',
+    ttv.spo2 ? 'SpO2:' + ttv.spo2 : '',
+    ttv.suhu ? 'S:' + ttv.suhu : '',
+    ttv.gcs ? 'GCS:' + ttv.gcs : ''
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
+  const ttv2Text = ttv2
+    ? [
+        ttv2.td ? 'TD:' + ttv2.td : '',
+        ttv2.nadi ? 'N:' + ttv2.nadi : '',
+        ttv2.rr ? 'RR:' + ttv2.rr : '',
+        ttv2.spo2 ? 'SpO2:' + ttv2.spo2 : '',
+        ttv2.suhu ? 'S:' + ttv2.suhu : '',
+        ttv2.gcs ? 'GCS:' + ttv2.gcs : ''
+      ]
+        .filter(Boolean)
+        .join(' | ')
+    : '';
+
+  const photoLinks = Array.isArray(rec.incidentPhotos)
+    ? rec.incidentPhotos
+        .map(function (p) {
+          return p.driveWebUrl || p.url || '';
+        })
+        .filter(Boolean)
+        .join(' | ')
+    : '';
+
+  return [
+    displayNo,
+    rec.id || '',
+    rec.timestampWib || '',
+    rec.eventName || '',
+    rec.venue || '',
+    rec.poskoBefore || '',
+    rec.poskoAfter || '',
+    rec.activePoskoPhase === 'after' ? 'Posko After' : 'Posko Before',
+    rec.boxObat || 'BOX 01',
+    rec.namaPenonton || '',
+    rec.umur || '',
+    rec.jenisKelamin || 'Laki-laki',
+    rec.domisili || '',
+    rec.kategoriTiket || '',
+    rec.jenisPenyakit || '',
+    rec.mekanisme || '',
+    ttv1Text || '-',
+    ttv2Text || '-',
+    rec.treatment || '',
+    rec.namaObat || '',
+    rec.jumlahObat !== undefined && rec.jumlahObat !== null ? String(rec.jumlahObat) : '',
+    rec.catatan || '',
+    rec.submittedBy || '',
+    rec.submittedByName || '',
+    rec.isReferred ? 'Dirujuk' : 'Selesai di Posko',
+    rec.rujukDestination || '',
+    rec.rujukTimestampWib || '',
+    photoLinks,
+    JSON.stringify(rec)
+  ];
+}
+
+function normalizePatientRecord_(raw) {
+  const nowMs = Date.now();
+  const wibNow = getWibTimestamp_();
+  const safePhotos = Array.isArray(raw.incidentPhotos)
+    ? raw.incidentPhotos.map(function (p) {
+        return {
+          id: String(p.id || ''),
+          driveFileId: String(p.driveFileId || ''),
+          name: String(p.name || ''),
+          url: String(p.url || ''),
+          fallbackUrl: String(p.fallbackUrl || ''),
+          driveWebUrl: String(p.driveWebUrl || ''),
+          uploadedAt: String(p.uploadedAt || '')
+        };
+      })
+    : [];
+
+  return {
+    id: String(raw.id || 'ROS-' + nowMs).trim(),
+    timestampWib: String(raw.timestampWib || wibNow).trim(),
+    createdAtMs: Number(raw.createdAtMs || nowMs),
+    updatedAtMs: Number(raw.updatedAtMs || nowMs),
+    eventName: String(raw.eventName || '').trim(),
+    venue: String(raw.venue || '').trim(),
+    sessionDate: String(raw.sessionDate || getWibDateIso_()).trim(),
+    poskoBefore: String(raw.poskoBefore || '').trim(),
+    poskoAfter: String(raw.poskoAfter || '').trim(),
+    activePoskoPhase: raw.activePoskoPhase === 'after' ? 'after' : 'before',
+    boxObat: String(raw.boxObat || 'BOX 01').trim(),
+    namaPenonton: String(raw.namaPenonton || '').trim(),
+    umur: String(raw.umur || '').trim(),
+    jenisKelamin: raw.jenisKelamin === 'Perempuan' ? 'Perempuan' : 'Laki-laki',
+    domisili: String(raw.domisili || '').trim(),
+    kategoriTiket: String(raw.kategoriTiket || '').trim(),
+    jenisPenyakit: String(raw.jenisPenyakit || '').trim(),
+    mekanisme: String(raw.mekanisme || '').trim(),
+    ttv: {
+      td: String((raw.ttv && raw.ttv.td) || '').trim(),
+      nadi: String((raw.ttv && raw.ttv.nadi) || '').trim(),
+      rr: String((raw.ttv && raw.ttv.rr) || '').trim(),
+      spo2: String((raw.ttv && raw.ttv.spo2) || '').trim(),
+      suhu: String((raw.ttv && raw.ttv.suhu) || '').trim(),
+      gcs: String((raw.ttv && raw.ttv.gcs) || '').trim()
+    },
+    ttvAddOn:
+      raw.ttvAddOn && typeof raw.ttvAddOn === 'object'
+        ? {
+            td: String(raw.ttvAddOn.td || '').trim(),
+            nadi: String(raw.ttvAddOn.nadi || '').trim(),
+            rr: String(raw.ttvAddOn.rr || '').trim(),
+            spo2: String(raw.ttvAddOn.spo2 || '').trim(),
+            suhu: String(raw.ttvAddOn.suhu || '').trim(),
+            gcs: String(raw.ttvAddOn.gcs || '').trim(),
+            timestampWib: String(raw.ttvAddOn.timestampWib || wibNow).trim(),
+            updatedByUser: String(raw.ttvAddOn.updatedByUser || '').trim(),
+            updatedByName: String(raw.ttvAddOn.updatedByName || '').trim()
+          }
+        : null,
+    treatment: String(raw.treatment || '').trim(),
+    namaObat: String(raw.namaObat || '').trim(),
+    jumlahObat: raw.jumlahObat !== undefined && raw.jumlahObat !== null ? String(raw.jumlahObat).trim() : '',
+    medicationDetails: Array.isArray(raw.medicationDetails) ? raw.medicationDetails : [],
+    catatan: String(raw.catatan || '').trim(),
+    submittedBy: String(raw.submittedBy || '').trim().toUpperCase(),
+    submittedByName: String(raw.submittedByName || '').trim(),
+    isReferred: Boolean(raw.isReferred),
+    rujukDestination: String(raw.rujukDestination || '').trim(),
+    rujukTimestampWib: String(raw.rujukTimestampWib || '').trim(),
+    incidentPhotos: safePhotos
+  };
+}
+
+function normalizeActivatedEvent_(raw) {
+  return {
+    eventName: String(raw.eventName || '').trim(),
+    venue: String(raw.venue || '').trim(),
+    eventDate: formatCellDateIso_(raw.eventDate) || getWibDateIso_(),
+    activePoskoPhase: raw.activePoskoPhase === 'after' ? 'after' : 'before',
+    activatedAt: String(raw.activatedAt || getWibTimestamp_()).trim()
+  };
+}
+
+// ============================================================================
+// 8. HELPER STATE PERANGKAT ONLINE, GOOGLE DRIVE & WAKTU WIB
+// ============================================================================
+
+function getPrunedActiveStaff_() {
+  const cache = CacheService.getScriptCache();
+  let list = [];
+  const cached = cache.get(CONFIG.CACHE_KEY_STAFF);
+  if (cached) {
+    try {
+      list = JSON.parse(cached) || [];
+    } catch (e) {}
+  } else {
+    const rawProp = PropertiesService.getScriptProperties().getProperty(CONFIG.PROP_ACTIVE_STAFF_JSON);
+    if (rawProp) {
+      try {
+        list = JSON.parse(rawProp) || [];
+      } catch (e) {}
+    }
+  }
+
+  const cutoff = Date.now() - CONFIG.STAFF_ONLINE_TTL_MS;
+  const activeOnly = (Array.isArray(list) ? list : []).filter(function (s) {
+    return s && Number(s.lastSeenAt || 0) >= cutoff;
+  });
+
+  if (activeOnly.length !== list.length) {
+    saveActiveStaffState_(activeOnly);
+  }
+  return activeOnly;
+}
+
+function saveActiveStaffState_(list) {
+  const jsonStr = JSON.stringify(Array.isArray(list) ? list : []);
+  CacheService.getScriptCache().put(CONFIG.CACHE_KEY_STAFF, jsonStr, CONFIG.CACHE_TTL_SECONDS);
+  PropertiesService.getScriptProperties().setProperty(CONFIG.PROP_ACTIVE_STAFF_JSON, jsonStr);
+}
+
+function getKickedDevicesMap_() {
+  const cache = CacheService.getScriptCache();
+  const cached = cache.get(CONFIG.CACHE_KEY_KICKED);
+  if (cached) {
+    try {
+      return JSON.parse(cached) || {};
+    } catch (e) {}
+  }
+  const rawProp = PropertiesService.getScriptProperties().getProperty(CONFIG.PROP_KICKED_DEVICES_JSON);
+  if (rawProp) {
+    try {
+      const obj = JSON.parse(rawProp) || {};
+      cache.put(CONFIG.CACHE_KEY_KICKED, JSON.stringify(obj), CONFIG.CACHE_TTL_SECONDS);
+      return obj;
+    } catch (e) {}
+  }
+  return {};
+}
+
+function saveKickedDevicesMap_(mapObj) {
+  // Bersihkan entri kick yang lebih lama dari 24 jam agar tetap ringkas
+  const cutoff = Date.now() - 86400000;
+  const cleaned = {};
+  Object.keys(mapObj || {}).forEach(function (k) {
+    if (Number(mapObj[k] || 0) >= cutoff) {
+      cleaned[k] = mapObj[k];
+    }
+  });
+  const jsonStr = JSON.stringify(cleaned);
+  CacheService.getScriptCache().put(CONFIG.CACHE_KEY_KICKED, jsonStr, CONFIG.CACHE_TTL_SECONDS);
+  PropertiesService.getScriptProperties().setProperty(CONFIG.PROP_KICKED_DEVICES_JSON, jsonStr);
+}
+
+function getOrCreateEventDriveFolder_(eventName, venue) {
+  const props = PropertiesService.getScriptProperties();
+  let rootFolder = null;
+  const savedRootId = props.getProperty(CONFIG.PROP_DRIVE_FOLDER_ID);
+
+  if (savedRootId) {
+    try {
+      rootFolder = DriveApp.getFolderById(savedRootId);
+    } catch (e) {}
+  }
+
+  if (!rootFolder) {
+    const existing = DriveApp.getFoldersByName(CONFIG.DRIVE_ROOT_FOLDER_NAME);
+    rootFolder = existing.hasNext()
+      ? existing.next()
+      : DriveApp.createFolder(CONFIG.DRIVE_ROOT_FOLDER_NAME);
+    props.setProperty(CONFIG.PROP_DRIVE_FOLDER_ID, rootFolder.getId());
+  }
+
+  const subName = (eventName + ' - ' + venue).replace(/[\\/:*?"<>|]/g, '_').slice(0, 120);
+  const subIter = rootFolder.getFoldersByName(subName);
+  return subIter.hasNext() ? subIter.next() : rootFolder.createFolder(subName);
+}
+
+function filterRecordsByContext_(records, eventName, venue) {
+  if (!eventName && (!venue || venue === 'ALL')) return records;
+  return records.filter(function (r) {
+    if (eventName && r.eventName !== eventName) return false;
+    if (venue && venue !== 'ALL' && r.venue !== venue) return false;
+    return true;
+  });
+}
+
+function buildRecordedEventsSummary_(activatedEvents, records) {
+  const seen = {};
+  const result = [];
+  const addPair = function (ev, ven) {
+    if (!ev || !ven) return;
+    const key = ev + '|||' + ven;
+    if (!seen[key]) {
+      seen[key] = true;
+      result.push({ eventName: ev, venue: ven });
+    }
+  };
+  (activatedEvents || []).forEach(function (a) {
+    addPair(a.eventName, a.venue);
+  });
+  (records || []).forEach(function (r) {
+    addPair(r.eventName, r.venue);
+  });
+  return result;
+}
+
+function getWibTimestamp_() {
+  return Utilities.formatDate(new Date(), 'Asia/Jakarta', 'dd/MM/yyyy HH:mm:ss') + ' WIB';
+}
+
+function getWibDateIso_() {
+  return Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
+}
+
+function formatCellDateIso_(val) {
+  if (!val) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, 'Asia/Jakarta', 'yyyy-MM-dd');
+  }
+  return String(val).trim();
+}
+
+function jsonResponse_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(
+    ContentService.MimeType.JSON
+  );
+}
