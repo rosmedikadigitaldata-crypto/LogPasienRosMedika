@@ -227,6 +227,7 @@
     #confirmDeleteModal > div,
     #confirmEndInputDataModal > div,
     #confirmEndSessionModal > div,
+    #multiDrugModal > div,
     #photoLightboxModal > div,
     #screenshotShieldOverlay > div {
       background: rgba(25, 43, 99, 0.86) !important;
@@ -1822,27 +1823,43 @@
                   </div>
 
                   <!-- Kotak Nama Obat & Jumlah Obat (di bawah Kotak Treatment) -->
-                  <div class="mt-3 grid grid-cols-12 gap-2.5">
-                    <div class="col-span-8 sm:col-span-9">
-                      <label for="namaObatInput" class="mb-1 block text-xs font-extrabold uppercase tracking-wider text-white/80">
-                        Nama Obat *
-                      </label>
-                      <input type="text" id="namaObatInput" list="rosmedikaDrugDatalist" required autocomplete="off" placeholder="Ketik atau pilih nama obat..." class="ros-input w-full px-3.5 py-2.5 text-xs sm:text-sm font-semibold" />
-                      <div id="drugSuggestionBox" class="hidden mt-1.5 rounded-2xl border border-white/45 bg-[#13224E]/95 p-2 space-y-1.5 shadow-lg">
-                        <div class="flex items-center justify-between gap-2 px-1">
-                          <span class="text-[10px] font-extrabold uppercase tracking-wider text-cyan-200">Suggestion Card Stock Rosmedika</span>
-                          <button type="button" id="closeDrugSuggestionBtn" class="rounded-full border border-white/45 px-2 py-0.5 text-[10px] font-black text-white cursor-pointer">Tutup</button>
+                  <div class="mt-3 space-y-2" id="medicationFieldGroup">
+                    <div class="grid grid-cols-12 gap-2.5 items-end">
+                      <div class="col-span-7 sm:col-span-8">
+                        <label for="namaObatInput" class="mb-1 block text-xs font-extrabold uppercase tracking-wider text-white/80">
+                          Nama Obat *
+                        </label>
+                        <input type="text" id="namaObatInput" list="rosmedikaDrugDatalist" required autocomplete="off" placeholder="Ketik atau pilih nama obat..." class="ros-input w-full px-3.5 py-2.5 text-xs sm:text-sm font-semibold" />
+                        <div id="drugSuggestionBox" class="hidden mt-1.5 rounded-2xl border border-white/45 bg-[#13224E]/95 p-2 space-y-1.5 shadow-lg">
+                          <div class="flex items-center justify-between gap-2 px-1">
+                            <span class="text-[10px] font-extrabold uppercase tracking-wider text-cyan-200">Suggestion Card Stock Rosmedika</span>
+                            <button type="button" id="closeDrugSuggestionBtn" class="rounded-full border border-white/45 px-2 py-0.5 text-[10px] font-black text-white cursor-pointer">Tutup</button>
+                          </div>
+                          <div id="drugSuggestionList" class="max-h-44 overflow-y-auto space-y-1 pr-0.5"></div>
                         </div>
-                        <div id="drugSuggestionList" class="max-h-44 overflow-y-auto space-y-1 pr-0.5"></div>
+                      </div>
+
+                      <div class="col-span-3 sm:col-span-3">
+                        <label for="jumlahObatInput" class="mb-1 block text-xs font-extrabold uppercase tracking-wider text-white/80">
+                          Jumlah *
+                        </label>
+                        <input type="number" id="jumlahObatInput" min="0" step="1" inputmode="numeric" required placeholder="0" class="ros-input w-full px-2.5 py-2.5 text-xs sm:text-sm font-mono-digital font-bold text-center" />
+                      </div>
+
+                      <div class="col-span-2 sm:col-span-1 flex justify-end">
+                        <button
+                          type="button"
+                          id="addDrugReplicaBtn"
+                          title="Tambah Kotak Nama Obat + Jumlah (+)"
+                          class="btn-ros-warm h-[42px] w-full px-0 font-mono-digital text-base font-black text-white shadow"
+                        >
+                          +
+                        </button>
                       </div>
                     </div>
 
-                    <div class="col-span-4 sm:col-span-3">
-                      <label for="jumlahObatInput" class="mb-1 block text-xs font-extrabold uppercase tracking-wider text-white/80">
-                        Jumlah *
-                      </label>
-                      <input type="number" id="jumlahObatInput" min="0" step="1" inputmode="numeric" required placeholder="0" class="ros-input w-full px-2.5 py-2.5 text-xs sm:text-sm font-mono-digital font-bold text-center" />
-                    </div>
+                    <!-- Container Replikasi Kotak Nama Obat + Jumlah -->
+                    <div id="replicatedDrugRowsContainer" class="space-y-2"></div>
                   </div>
                 </div>
 
@@ -2455,6 +2472,19 @@
         { code: 'N94.6', group: 'Dysmenorrhoea', term: '[N94.6] Dysmenorrhoea, unspecified (Nyeri Haid / Kram Perut Bawah)', desc: 'Nyeri kram pada perut bagian bawah (suprapubik) yang dapat menjalar ke pinggang atau paha akibat kontraksi uterus saat menstruasi, sering diperberat oleh kelelahan dan berdiri lama.' },
         { code: 'T51.9', group: 'Intoksikasi Alkohol', term: '[T51.9] Toxic effect of unspecified alcohol (Intoksikasi / Keracunan Alkohol)', desc: 'Gangguan kesadaran, pusing, bicara cadel, mual muntah, gangguan koordinasi, atau penurunan kesadaran akibat konsumsi minuman beralkohol berlebihan.' },
 
+        // Tambahan ICD-10 Sprain, Demam, ISPA & Diare
+        { code: 'S63.5', group: 'Sprain / Cedera Sendi', term: '[S63.5] Sprain and strain of wrist (Keseleo / Terkilir Pergelangan Tangan)', desc: 'Cedera peregangan atau robekan parsial pada ligamen pergelangan tangan (wrist) akibat menahan tubuh saat terjatuh atau benturan di area kerumunan.' },
+        { code: 'S73.1', group: 'Sprain / Cedera Sendi', term: '[S73.1] Sprain and strain of hip (Keseleo / Terkilir Sendi Panggul)', desc: 'Cedera regangan otot atau ligamen di sekitar sendi panggul (hip) akibat gerakan mendadak, terpeleset, atau beban fisik berlebih.' },
+        { code: 'S83.6', group: 'Sprain / Cedera Sendi', term: '[S83.6] Sprain and strain of other and unspecified parts of knee (Keseleo / Terkilir Lutut)', desc: 'Cedera ligamen atau jaringan penunjang sendi lutut akibat terpelintir, melompat, atau terbentur saat acara berlangsung.' },
+        { code: 'S93.4', group: 'Sprain / Cedera Sendi', term: '[S93.4] Sprain and strain of ankle (Keseleo / Terkilir Pergelangan Kaki)', desc: 'Cedera peregangan atau robekan ligamen pada pergelangan kaki (ankle) akibat salah tumpuan, terpeleset, atau terinjak di area keramaian.' },
+        { code: 'S93.5', group: 'Sprain / Cedera Sendi', term: '[S93.5] Sprain and strain of toe(s) (Keseleo / Terkilir Jari Kaki)', desc: 'Cedera regangan sendi atau ligamen pada jari-jari kaki akibat terbentur benda keras atau terinjak di area penonton.' },
+        { code: 'J06.9', group: 'Infeksi Saluran Napas', term: '[J06.9] Acute upper respiratory infection, unspecified (ISPA Akut / Batuk Pilek)', desc: 'Infeksi saluran pernapasan atas akut dengan gejala batuk, pilek, hidung tersumbat, nyeri tenggorokan, dan rasa tidak nyaman saat menelan.' },
+        { code: 'R50.9', group: 'Demam / Febris', term: '[R50.9] Fever, unspecified (Demam / Febris)', desc: 'Peningkatan suhu tubuh di atas batas normal (>37,5°C) yang dapat disertai menggigil, lemas, sakit kepala, dan nyeri badan.' },
+        { code: 'A09', group: 'Gastroenteritis / Diare', term: '[A09] Other gastroenteritis and colitis of infectious and unspecified origin (Diare Akut / Gastroenteritis)', desc: 'Peningkatan frekuensi buang air besar dengan konsistensi cair/lembek yang dapat disertai mulas, mual, muntah, dan risiko dehidrasi.' },
+        { code: 'T30', group: 'Luka Bakar / Korosi', term: '[T30] Burn and corrosion, body region unspecified (Luka Bakar / Korosi Area Tidak Spesifik)', desc: 'Cedera termal atau kimiawi pada kulit dan jaringan di bawahnya akibat paparan panas, api, cairan panas, percikan kembang api/efek panggung, atau zat korosif.' },
+        { code: 'S06.0', group: 'Cedera Kepala / Intrakranial', term: '[S06.0] Concussion (Gegar Otak / Komosio Serebri)', desc: 'Gangguan fungsi neurologis sementara akibat benturan atau guncangan pada kepala yang ditandai pusing hebat, bingung, mual, pandangan kabur, atau pingsan sesaat.' },
+        { code: 'S06.9', group: 'Cedera Kepala / Intrakranial', term: '[S06.9] Intracranial injury, unspecified (Cedera Intrakranial Tidak Spesifik)', desc: 'Trauma atau cedera pada jaringan di dalam rongga kepala akibat benturan keras atau terjatuh yang memerlukan observasi ketat tanda vital, GCS, serta evaluasi rujukan.' },
+
         // Keluhan Medis Konser Lainnya
         { code: 'E86', group: 'Dehidrasi', term: '[E86] Volume depletion / Dehidrasi Ringan - Sedang', desc: 'Kekurangan cairan tubuh akibat keringat berlebih dan kurang minum, ditandai lemas, haus berlebih, dan mukosa bibir kering.' },
         { code: 'T67.5', group: 'Heat Exhaustion', term: '[T67.5] Heat exhaustion, unspecified (Kelelahan Panas)', desc: 'Kelelahan akibat paparan suhu panas dan kepadatan kerumunan dengan keringat dingin, pusing, dan kelemahan fisik.' },
@@ -2773,10 +2803,26 @@
     // =========================================================================
     const memoryStorage = new Map();
 
+    // Kompatibilitas migrasi data lama saat replace index.html di GitHub Pages
+    const LEGACY_STORAGE_KEY_ALIASES = {
+      ROS_ACTIVATED_EVENTS_V2: ['ROS_ACTIVATED_EVENTS_V1', 'ROS_ACTIVATED_EVENTS'],
+      ROS_MEDICAL_RECORDS_V2: ['ROS_MEDICAL_RECORDS_V1', 'ROS_MEDICAL_RECORDS'],
+      ROS_ACTIVE_STAFF_V2: ['ROS_ACTIVE_STAFF_V1', 'ROS_ACTIVE_STAFF'],
+      ROS_GAS_WEBAPP_URL_V2: ['ROS_GAS_WEBAPP_URL_V1', 'ROS_GAS_WEBAPP_URL']
+    };
+
     function safeStorageGet(key, fallback = null) {
       try {
         const val = window.localStorage.getItem(key);
         if (val !== null && val !== undefined) return val;
+        const aliases = LEGACY_STORAGE_KEY_ALIASES[key] || [];
+        for (let i = 0; i < aliases.length; i++) {
+          const legacyVal = window.localStorage.getItem(aliases[i]);
+          if (legacyVal !== null && legacyVal !== undefined && legacyVal !== '') {
+            window.localStorage.setItem(key, legacyVal);
+            return legacyVal;
+          }
+        }
       } catch (e) {}
       return memoryStorage.has(key) ? memoryStorage.get(key) : fallback;
     }
@@ -2877,6 +2923,8 @@
 
     let parsedBatchRows = [];
     let batchInputUnlockAt = 0;
+    let currentMedicationDetails = [];
+    let editingMedicationDetails = [];
 
     let pendingRujukRecordId = null;
     let pendingSwitchPoskoItem = null;
@@ -3106,13 +3154,20 @@
       try {
         const res = await fetch(baseUrl, {
           method: 'POST',
+          mode: 'cors',
+          credentials: 'omit',
           redirect: 'follow',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify(payload),
           signal: controller.signal
         });
         if (!res.ok) return null;
-        return await res.json();
+        const rawText = await res.text();
+        try {
+          return JSON.parse(rawText);
+        } catch (parseErr) {
+          return null;
+        }
       } catch (e) {
         return null;
       } finally {
@@ -3943,6 +3998,46 @@
       });
     }
 
+    function compressImageFileForUpload(file, maxDimension = 1280, quality = 0.78) {
+      return new Promise((resolve, reject) => {
+        readFileAsDataUrl(file)
+          .then((rawDataUrl) => {
+            const img = new Image();
+            img.onload = () => {
+              let w = img.naturalWidth || img.width || 0;
+              let h = img.naturalHeight || img.height || 0;
+              if (!w || !h) {
+                resolve(rawDataUrl);
+                return;
+              }
+              if (w > maxDimension || h > maxDimension) {
+                if (w >= h) {
+                  h = Math.round((h * maxDimension) / w);
+                  w = maxDimension;
+                } else {
+                  w = Math.round((w * maxDimension) / h);
+                  h = maxDimension;
+                }
+              }
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              if (!ctx) {
+                resolve(rawDataUrl);
+                return;
+              }
+              ctx.drawImage(img, 0, 0, w, h);
+              const compressedUrl = canvas.toDataURL('image/jpeg', quality);
+              resolve(compressedUrl || rawDataUrl);
+            };
+            img.onerror = () => resolve(rawDataUrl);
+            img.src = rawDataUrl;
+          })
+          .catch((err) => reject(err));
+      });
+    }
+
     async function handleIncidentPhotoUpload(recordId, fileList) {
       const recIdx = allRecords.findIndex((r) => r && r.id === recordId);
       if (recIdx === -1) return;
@@ -3964,7 +4059,8 @@
       }
 
       for (const file of selectedFiles) {
-        if (!String(file.type || '').startsWith('image/')) {
+        const isImageType = String(file.type || '').startsWith('image/') || /\.(jpe?g|png|webp|gif|heic|heif|bmp)$/i.test(String(file.name || ''));
+        if (!isImageType) {
           showToast(`File "${file.name}" bukan format gambar yang didukung.`, 'error');
           continue;
         }
@@ -3974,11 +4070,17 @@
         }
 
         try {
-          const dataUrl = await readFileAsDataUrl(file);
+          const dataUrl = await compressImageFileForUpload(file);
           const photoId = `PHO-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
           const wib = getWibDateParts(new Date());
 
           sessionPhotoDataUrlCache.set(photoId, dataUrl);
+
+          const matchedEventCfg = activatedEventVenues.find(
+            (a) =>
+              String(a.eventName || '').toLowerCase() === String(rec.eventName || currentEventName || '').toLowerCase() &&
+              String(a.venue || '').toLowerCase() === String(rec.venue || currentVenue || '').toLowerCase()
+          );
 
           const photoObj = {
             id: photoId,
@@ -3997,12 +4099,14 @@
               recordId: rec.id,
               eventName: rec.eventName || currentEventName,
               venue: rec.venue || currentVenue,
+              driveFolderId: matchedEventCfg?.driveFolderId || '',
+              photoFolderId: matchedEventCfg?.subFolders?.['02_Dokumentasi_Foto_Kejadian'] || '',
               patientName: rec.namaPenonton || 'Pasien',
               photoId,
               fileName: file.name,
-              mimeType: file.type || 'image/jpeg',
+              mimeType: 'image/jpeg',
               base64Data: dataUrl
-            });
+            }, 45000);
 
             if (res && res.status === 'ok' && res.photo) {
               photoObj.driveFileId = res.photo.driveFileId || '';
@@ -4010,6 +4114,8 @@
               photoObj.fallbackUrl = res.photo.fallbackUrl || dataUrl;
               photoObj.driveWebUrl = res.photo.driveWebUrl || '';
               photoObj.uploadedAt = res.photo.uploadedAt || wib.fullStamp;
+            } else {
+              showToast(`Foto "${file.name}" ditampilkan & tersimpan di sesi perangkat (cek izin/URL GAS jika belum masuk GDrive).`, 'warning');
             }
           }
 
@@ -4087,6 +4193,7 @@
       const ttv2 = rec.ttvAddOn || {};
       const hasSecondTtv = hasValidTtvAddOn(ttv2);
       const isSecondTtvEditorOpen = openTtvAddOnEditors.has(rec.id);
+      const medDetails = Array.isArray(rec.medicationDetails) ? rec.medicationDetails : [];
       const photos = getIncidentPhotosForRecord(rec);
       const canAddMorePhotos = photos.length < MAX_INCIDENT_PHOTOS;
 
@@ -4172,9 +4279,21 @@
               <p class="text-xs sm:text-sm font-black text-white">${escapeHtml(rec.jenisPenyakit || '-')}</p>
               <p class="text-xs font-bold text-cyan-200">Treatment: ${escapeHtml(rec.treatment || '-')}</p>
               ${
-                rec.namaObat
-                  ? `<p class="text-xs font-bold text-emerald-200">Nama Obat: ${escapeHtml(rec.namaObat)}${rec.jumlahObat !== undefined && rec.jumlahObat !== '' ? ` &bull; Jumlah: ${escapeHtml(String(rec.jumlahObat))}` : ''}</p>`
-                  : ''
+                medDetails.length > 0
+                  ? `<div class="mt-1.5 rounded-xl border border-emerald-300/55 bg-emerald-500/15 p-2 space-y-1">
+                      <span class="block text-[10px] font-extrabold uppercase tracking-wider text-emerald-200">Rincian Obat Keluar (${medDetails.length} Jenis Obat):</span>
+                      <div class="space-y-0.5 text-[11px] font-bold text-white">
+                        ${medDetails
+                          .map(
+                            (m, i) =>
+                              `<p>${i + 1}. ${escapeHtml(m.namaObat || '-')} &mdash; <span class="font-mono-digital text-emerald-200">${escapeHtml(String(m.jumlah || 0))} ${escapeHtml(m.satuan || 'Tab/Pcs')}</span>${m.dosis ? ` <span class="text-white/80">(${escapeHtml(m.dosis)})</span>` : ''}</p>`
+                          )
+                          .join('')}
+                      </div>
+                    </div>`
+                  : rec.namaObat
+                    ? `<p class="text-xs font-bold text-emerald-200">Nama Obat: ${escapeHtml(rec.namaObat)}${rec.jumlahObat !== undefined && rec.jumlahObat !== '' ? ` &bull; Jumlah: ${escapeHtml(String(rec.jumlahObat))}` : ''}</p>`
+                    : ''
               }
               ${rec.catatan ? `<p class="text-[11px] font-semibold text-white/80">Catatan: ${escapeHtml(rec.catatan)}</p>` : ''}
             </div>
@@ -4291,10 +4410,12 @@
                 </span>
                 ${
                   canAddMorePhotos
-                    ? `<label class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-black uppercase cursor-pointer">
-                        <span>+ Tambah Foto</span>
-                        <input type="file" accept="image/*" multiple data-upload-photo-record="${escapeHtml(rec.id)}" class="hidden" />
-                      </label>`
+                    ? `<div class="inline-flex items-center">
+                        <input id="photoInput_${escapeHtml(rec.id)}" type="file" accept="image/*" multiple data-upload-photo-record="${escapeHtml(rec.id)}" class="sr-only" />
+                        <label for="photoInput_${escapeHtml(rec.id)}" role="button" tabindex="0" class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-black uppercase cursor-pointer select-none">
+                          <span>+ Tambah Foto</span>
+                        </label>
+                      </div>`
                     : `<span class="rounded-full border border-white/40 px-2.5 py-0.5 text-[10px] font-bold text-white/80">Batas 5 Foto Tercapai</span>`
                 }
               </div>
@@ -4438,6 +4559,7 @@
       const ttv = rec.ttv || {};
       const ttv2 = rec.ttvAddOn || {};
       const hasSecondTtv = hasValidTtvAddOn(ttv2);
+      const medDetails = Array.isArray(rec.medicationDetails) ? rec.medicationDetails : [];
       const photos = getIncidentPhotosForRecord(rec);
       const loadedPhotos = [];
 
@@ -4484,9 +4606,18 @@
       const diagLines = wrapCanvasLines(mCtx, rec.jenisPenyakit || '-', innerW - 24);
       mCtx.font = '700 12px Inter, sans-serif';
       const trtLines = wrapCanvasLines(mCtx, `Treatment: ${rec.treatment || '-'}`, innerW - 24);
-      const drugText = rec.namaObat
-        ? `Nama Obat: ${rec.namaObat}${rec.jumlahObat !== undefined && rec.jumlahObat !== '' ? ` • Jumlah: ${rec.jumlahObat}` : ''}`
-        : '';
+      const drugText =
+        medDetails.length > 0
+          ? `Rincian Obat (${medDetails.length} Jenis):\n` +
+            medDetails
+              .map(
+                (m, i) =>
+                  `${i + 1}. ${m.namaObat || '-'} — ${m.jumlah || 0} ${m.satuan || 'Tab/Pcs'}${m.dosis ? ` (${m.dosis})` : ''}`
+              )
+              .join('\n')
+          : rec.namaObat
+            ? `Nama Obat: ${rec.namaObat}${rec.jumlahObat !== undefined && rec.jumlahObat !== '' ? ` • Jumlah: ${rec.jumlahObat}` : ''}`
+            : '';
       const drugLines = drugText ? wrapCanvasLines(mCtx, drugText, innerW - 24) : [];
       mCtx.font = '600 11px Inter, sans-serif';
       const catLines = rec.catatan ? wrapCanvasLines(mCtx, `Catatan: ${rec.catatan}`, innerW - 24) : [];
@@ -5060,9 +5191,19 @@
                 <td class="border-r border-white/25 px-3 py-2.5 min-w-[190px]">
                   <p class="font-bold text-cyan-200">${escapeHtml(rec.treatment || '-')}</p>
                   ${
-                    rec.namaObat
-                      ? `<p class="mt-0.5 text-[11px] font-semibold text-emerald-200">Obat: ${escapeHtml(rec.namaObat)}${rec.jumlahObat !== undefined && rec.jumlahObat !== '' ? ` (${escapeHtml(String(rec.jumlahObat))})` : ''}</p>`
-                      : ''
+                    Array.isArray(rec.medicationDetails) && rec.medicationDetails.length > 0
+                      ? `<div class="mt-1 space-y-0.5 rounded-lg border border-emerald-300/45 bg-emerald-500/15 px-2 py-1 text-[10px] font-bold text-emerald-100">
+                          <span class="block text-[9px] font-black uppercase text-emerald-200">Detail ${rec.medicationDetails.length} Jenis Obat:</span>
+                          ${rec.medicationDetails
+                            .map(
+                              (m, i) =>
+                                `<p>${i + 1}. ${escapeHtml(m.namaObat)} (${escapeHtml(String(m.jumlah))} ${escapeHtml(m.satuan || 'Tab/Pcs')}${m.dosis ? ` • ${escapeHtml(m.dosis)}` : ''})</p>`
+                            )
+                            .join('')}
+                        </div>`
+                      : rec.namaObat
+                        ? `<p class="mt-0.5 text-[11px] font-semibold text-emerald-200">Obat: ${escapeHtml(rec.namaObat)}${rec.jumlahObat !== undefined && rec.jumlahObat !== '' ? ` (${escapeHtml(String(rec.jumlahObat))})` : ''}</p>`
+                        : ''
                   }
                 </td>
                 <td class="border-r border-white/25 px-3 py-2.5 min-w-[150px]">
@@ -5237,6 +5378,12 @@
       container.innerHTML = activatedEventVenues
         .map((item, idx) => {
           const isAfter = item.activePoskoPhase === 'after';
+          const driveLinksHtml = (item.spreadsheetUrl || item.driveFolderUrl)
+            ? `<div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                ${item.spreadsheetUrl ? `<a href="${escapeHtml(item.spreadsheetUrl)}" target="_blank" rel="noopener" class="rounded-full border border-emerald-300/80 bg-emerald-500/25 hover:bg-emerald-500/45 px-2.5 py-0.5 text-[10px] font-black text-white transition">Buka Spreadsheet</a>` : ''}
+                ${item.driveFolderUrl ? `<a href="${escapeHtml(item.driveFolderUrl)}" target="_blank" rel="noopener" class="rounded-full border border-cyan-300/80 bg-cyan-500/25 hover:bg-cyan-500/45 px-2.5 py-0.5 text-[10px] font-black text-white transition">Folder GDrive</a>` : ''}
+              </div>`
+            : '';
           return `
             <div class="ros-subcard p-3.5 space-y-2.5">
               <div class="flex items-start justify-between gap-2">
@@ -5251,6 +5398,8 @@
                   POSKO ${isAfter ? 'AFTER' : 'BEFORE'} ON
                 </span>
               </div>
+
+              ${driveLinksHtml}
 
               <div class="grid grid-cols-2 gap-2 pt-1">
                 <button type="button" data-switch-posko-idx="${idx}" class="py-1.5 text-[10px] font-black uppercase">
@@ -5816,6 +5965,7 @@
         'Treatment',
         'Nama Obat',
         'Jumlah Obat',
+        'Rincian Detail Obat (>3 Jenis)',
         'Catatan',
         'Petugas User',
         'Petugas Nama',
@@ -5862,6 +6012,11 @@
           r.treatment,
           r.namaObat || '',
           r.jumlahObat !== undefined && r.jumlahObat !== null ? r.jumlahObat : '',
+          Array.isArray(r.medicationDetails) && r.medicationDetails.length > 0
+            ? r.medicationDetails
+                .map((m, i) => `${i + 1}. ${m.namaObat} (${m.jumlah} ${m.satuan || 'Tab/Pcs'}${m.dosis ? ` - ${m.dosis}` : ''})`)
+                .join(' | ')
+            : '',
           r.catatan,
           r.petugasUser,
           r.petugasNama,
@@ -6684,18 +6839,57 @@
           venue,
           eventDate,
           activePoskoPhase: 'before',
-          activatedAt: Date.now()
+          activatedAt: Date.now(),
+          spreadsheetId: '',
+          spreadsheetUrl: '',
+          driveFolderId: '',
+          driveFolderUrl: '',
+          subFolders: {}
         };
 
         if (existingIdx >= 0) {
-          activatedEventVenues[existingIdx] = cfgObj;
+          activatedEventVenues[existingIdx] = {
+            ...activatedEventVenues[existingIdx],
+            ...cfgObj
+          };
         } else {
           activatedEventVenues.push(cfgObj);
         }
         safeJsonSet(STORAGE_KEYS.ACTIVATED_EVENTS, activatedEventVenues);
 
         if (hasGasBackend()) {
-          await callGasPost({ action: 'activate_event', ...cfgObj });
+          showToast(`Membuat Spreadsheet & folder penunjang GDrive untuk "${eventName}"...`, 'info');
+          const gasRes = await callGasPost({
+            action: 'activate_event',
+            autoProvisionDrive: true,
+            folderStructure: [
+              '01_Spreadsheet_Rekam_Medis',
+              '02_Dokumentasi_Foto_Kejadian',
+              '03_Laporan_Analitik_PNG_CSV',
+              '04_Arsip_Pasien_Rujukan'
+            ],
+            ...cfgObj
+          }, 30000);
+
+          if (gasRes && gasRes.status === 'ok') {
+            const targetIdx = activatedEventVenues.findIndex(
+              (a) =>
+                String(a.eventName || '').toLowerCase() === eventName.toLowerCase() &&
+                String(a.venue || '').toLowerCase() === venue.toLowerCase()
+            );
+            if (targetIdx >= 0) {
+              activatedEventVenues[targetIdx] = {
+                ...activatedEventVenues[targetIdx],
+                ...(gasRes.config || {}),
+                spreadsheetId: gasRes.spreadsheetId || gasRes.config?.spreadsheetId || '',
+                spreadsheetUrl: gasRes.spreadsheetUrl || gasRes.config?.spreadsheetUrl || '',
+                driveFolderId: gasRes.driveFolderId || gasRes.config?.driveFolderId || '',
+                driveFolderUrl: gasRes.driveFolderUrl || gasRes.config?.driveFolderUrl || '',
+                subFolders: gasRes.subFolders || gasRes.config?.subFolders || {}
+              };
+              safeJsonSet(STORAGE_KEYS.ACTIVATED_EVENTS, activatedEventVenues);
+            }
+          }
         }
 
         document.getElementById('ros00ActivateEventInput').value = '';
@@ -6704,81 +6898,15 @@
         document.getElementById('ros00ActivateVenueManual').classList.add('hidden');
 
         applyRos00EventVenueSelection(eventName, venue);
-        showToast(`Event "${eventName}" (${venue}) berhasil diaktivasi.`, 'success');
-      });
-
-      // ROS00 Filter Selects
-      document.getElementById('ros00EventSelect')?.addEventListener('change', (e) => {
-        applyRos00EventVenueSelection(e.target.value, 'ALL');
-      });
-      document.getElementById('ros00VenueFilterSelect')?.addEventListener('change', (e) => {
-        applyRos00EventVenueSelection(selectedRos00Event, e.target.value);
-      });
-      document.getElementById('logRos00EventSelect')?.addEventListener('change', (e) => {
-        applyRos00EventVenueSelection(e.target.value, 'ALL');
-      });
-      document.getElementById('logRos00VenueSelect')?.addEventListener('change', (e) => {
-        applyRos00EventVenueSelection(selectedRos00Event, e.target.value);
-      });
-
-      // Cleanse Dashboard & Global Refresh
-      document.getElementById('ros00CleanseDashboardBtn')?.addEventListener('click', cleanseRos00DashboardView);
-      document.getElementById('sidebarCleanseDashboardBtn')?.addEventListener('click', cleanseRos00DashboardView);
-
-      const handleGlobalRefresh = () => {
-        if (!isReadOnlyEditUser()) {
-          fetchRos00SnapshotFromBackend(true);
+        const savedCfg = activatedEventVenues.find(
+          (a) =>
+            String(a.eventName || '').toLowerCase() === eventName.toLowerCase() &&
+            String(a.venue || '').toLowerCase() === venue.toLowerCase()
+        );
+        if (savedCfg && (savedCfg.spreadsheetUrl || savedCfg.driveFolderUrl)) {
+          showToast(`Event "${eventName}" (${venue}) aktif. Spreadsheet & folder GDrive otomatis dibuat.`, 'success');
         } else {
-          fetchStaffSnapshotAndHeartbeat(true);
-        }
-      };
-      document.getElementById('ros00RefreshDataBtn')?.addEventListener('click', handleGlobalRefresh);
-      document.getElementById('sidebarRefreshBtn')?.addEventListener('click', handleGlobalRefresh);
-      document.querySelectorAll('[data-trigger-global-refresh]').forEach((btn) => {
-        btn.addEventListener('click', handleGlobalRefresh);
-      });
-
-      // Export CSV & PNG Modal Triggers
-      const openExportAuthModal = (type) => {
-        pendingExportType = type;
-        const modal = document.getElementById('exportPasswordModal');
-        const title = document.getElementById('exportModalTitle');
-        const desc = document.getElementById('exportModalDesc');
-        const err = document.getElementById('exportPasswordError');
-        const inp = document.getElementById('exportPasswordInput');
-        if (title) title.textContent = type === 'CSV' ? 'Otorisasi Export CSV' : 'Otorisasi Export Analitik PNG';
-        if (desc) desc.textContent = 'Masukkan password ROS00 untuk mengunduh laporan.';
-        err?.classList.add('hidden');
-        if (inp) inp.value = '';
-        modal?.classList.remove('hidden');
-        modal?.classList.add('flex');
-      };
-
-      document.getElementById('exportCsvBtn')?.addEventListener('click', () => openExportAuthModal('CSV'));
-      document.getElementById('sidebarExportCsvBtn')?.addEventListener('click', () => openExportAuthModal('CSV'));
-      document.getElementById('exportPngBtn')?.addEventListener('click', () => openExportAuthModal('PNG'));
-      document.getElementById('sidebarExportPngBtn')?.addEventListener('click', () => openExportAuthModal('PNG'));
-
-      const closeExportModal = () => {
-        const modal = document.getElementById('exportPasswordModal');
-        modal?.classList.add('hidden');
-        modal?.classList.remove('flex');
-      };
-      document.getElementById('closeExportModalBtn')?.addEventListener('click', closeExportModal);
-      document.getElementById('cancelExportModalBtn')?.addEventListener('click', closeExportModal);
-      document.getElementById('exportPasswordForm')?.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const pwd = String(document.getElementById('exportPasswordInput')?.value || '');
-        const err = document.getElementById('exportPasswordError');
-        if (!isPasswordValidForUser('ROS00', pwd)) {
-          err?.classList.remove('hidden');
-          return;
-        }
-        closeExportModal();
-        if (pendingExportType === 'CSV') {
-          downloadFilteredRecordsCsv();
-        } else {
-          downloadAnalyticsSummaryPng();
+          showToast(`Event "${eventName}" (${venue}) berhasil diaktivasi.`, 'success');
         }
       });
 
@@ -6948,8 +7076,101 @@
         document.getElementById('drugSuggestionBox')?.classList.add('hidden');
         const namaObatEl = document.getElementById('namaObatInput');
         if (namaObatEl) namaObatEl.dataset.autoSynced = '0';
+        const repContainer = document.getElementById('replicatedDrugRowsContainer');
+        if (repContainer) repContainer.innerHTML = '';
+        currentMedicationDetails = [];
         const maleBtn = document.querySelector('[data-gender-choice="Laki-laki"]');
         maleBtn?.click();
+      });
+
+      // Replikasi Kotak Nama Obat + Jumlah dengan Tombol (+)
+      function createReplicatedDrugRowHtml(item = {}) {
+        return `
+          <div data-replicated-drug-row class="grid grid-cols-12 gap-2.5 items-end">
+            <div class="col-span-7 sm:col-span-8">
+              <label class="mb-1 block text-[10px] font-extrabold uppercase tracking-wider text-white/75">
+                Nama Obat Tambahan *
+              </label>
+              <input
+                type="text"
+                data-rep-drug-name
+                list="rosmedikaDrugDatalist"
+                required
+                autocomplete="off"
+                value="${escapeHtml(item.namaObat || '')}"
+                placeholder="Ketik atau pilih nama obat..."
+                class="ros-input w-full px-3.5 py-2.5 text-xs sm:text-sm font-semibold"
+              />
+            </div>
+            <div class="col-span-3 sm:col-span-3">
+              <label class="mb-1 block text-[10px] font-extrabold uppercase tracking-wider text-white/75">
+                Jumlah *
+              </label>
+              <input
+                type="number"
+                data-rep-drug-qty
+                min="0"
+                step="1"
+                inputmode="numeric"
+                required
+                value="${escapeHtml(item.jumlah || '')}"
+                placeholder="0"
+                class="ros-input w-full px-2.5 py-2.5 text-xs sm:text-sm font-mono-digital font-bold text-center"
+              />
+            </div>
+            <div class="col-span-2 sm:col-span-1 flex justify-end">
+              <button
+                type="button"
+                data-remove-replicated-drug-row
+                title="Hapus Baris Obat Ini"
+                class="btn-ros-rujuk h-[42px] w-full px-0 font-mono-digital text-sm font-black text-white shadow"
+              >
+                &times;
+              </button>
+            </div>
+          </div>
+        `;
+      }
+
+      function collectAllFormMedicationEntries() {
+        const entries = [];
+        const primaryName = String(document.getElementById('namaObatInput')?.value || '').trim();
+        const primaryQtyRaw = String(document.getElementById('jumlahObatInput')?.value || '').trim();
+        if (primaryName) {
+          entries.push({
+            namaObat: primaryName,
+            jumlah: parseInt(primaryQtyRaw, 10) || 0,
+            satuan: 'Tab/Pcs',
+            dosis: ''
+          });
+        }
+        document.querySelectorAll('#replicatedDrugRowsContainer [data-replicated-drug-row]').forEach((rowEl) => {
+          const rName = String(rowEl.querySelector('[data-rep-drug-name]')?.value || '').trim();
+          const rQtyRaw = String(rowEl.querySelector('[data-rep-drug-qty]')?.value || '').trim();
+          if (rName) {
+            entries.push({
+              namaObat: rName,
+              jumlah: parseInt(rQtyRaw, 10) || 0,
+              satuan: 'Tab/Pcs',
+              dosis: ''
+            });
+          }
+        });
+        return entries;
+      }
+
+      document.getElementById('addDrugReplicaBtn')?.addEventListener('click', () => {
+        const container = document.getElementById('replicatedDrugRowsContainer');
+        if (!container) return;
+        container.insertAdjacentHTML('beforeend', createReplicatedDrugRowHtml());
+        const lastInput = container.querySelector('[data-replicated-drug-row]:last-child [data-rep-drug-name]');
+        lastInput?.focus();
+      });
+
+      document.getElementById('replicatedDrugRowsContainer')?.addEventListener('click', (e) => {
+        const rmBtn = e.target.closest('[data-remove-replicated-drug-row]');
+        if (!rmBtn) return;
+        rmBtn.closest('[data-replicated-drug-row]')?.remove();
       });
 
       document.getElementById('medicalEntryForm')?.addEventListener('submit', async (e) => {
@@ -6957,6 +7178,19 @@
         const wib = getWibDateParts(new Date());
         const phase = getCurrentActivePoskoPhase();
         const recId = `ROS-${wib.year}${wib.month}${wib.day}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+
+        const replicatedDrugs = collectAllFormMedicationEntries();
+        const mergedMedDetails = replicatedDrugs.length > 1 ? replicatedDrugs : [];
+
+        const formattedNamaObat =
+          replicatedDrugs.length > 1
+            ? replicatedDrugs.map((d) => `${d.namaObat} (${d.jumlah})`).join(', ')
+            : String(document.getElementById('namaObatInput')?.value || '').trim();
+
+        const formattedJumlahObat =
+          replicatedDrugs.length > 1
+            ? String(replicatedDrugs.reduce((sum, d) => sum + (Number(d.jumlah) || 0), 0))
+            : String(document.getElementById('jumlahObatInput')?.value || '').trim();
 
         const record = {
           id: recId,
@@ -6986,8 +7220,9 @@
           },
           ttvAddOn: null,
           treatment: String(document.getElementById('treatmentInput')?.value || '').trim(),
-          namaObat: String(document.getElementById('namaObatInput')?.value || '').trim(),
-          jumlahObat: String(document.getElementById('jumlahObatInput')?.value || '').trim(),
+          namaObat: formattedNamaObat,
+          jumlahObat: formattedJumlahObat,
+          medicationDetails: mergedMedDetails,
           catatan: String(document.getElementById('catatanInput')?.value || '').trim(),
           petugasUser: currentUser,
           petugasNama: currentStaffName,
@@ -7006,6 +7241,9 @@
         document.getElementById('drugSuggestionBox')?.classList.add('hidden');
         const namaObatEl = document.getElementById('namaObatInput');
         if (namaObatEl) namaObatEl.dataset.autoSynced = '0';
+        const repContainer = document.getElementById('replicatedDrugRowsContainer');
+        if (repContainer) repContainer.innerHTML = '';
+        currentMedicationDetails = [];
         document.querySelector('[data-gender-choice="Laki-laki"]')?.click();
         refreshAllDashboardViews();
         showToast(`Data pasien ${record.namaPenonton} (${record.id}) tersimpan.`, 'success');
@@ -7407,9 +7645,11 @@
       // File Input Change untuk Upload Foto Kejadian pada Photocard
       document.addEventListener('change', (e) => {
         const fileInput = e.target.closest('[data-upload-photo-record]');
-        if (fileInput && fileInput.files) {
-          handleIncidentPhotoUpload(fileInput.dataset.uploadPhotoRecord, fileInput.files);
+        if (fileInput && fileInput.files && fileInput.files.length > 0) {
+          const pickedFiles = Array.from(fileInput.files);
+          const recId = fileInput.dataset.uploadPhotoRecord;
           fileInput.value = '';
+          handleIncidentPhotoUpload(recId, pickedFiles);
         }
       });
 
