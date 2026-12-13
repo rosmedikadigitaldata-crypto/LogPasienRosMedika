@@ -2696,6 +2696,113 @@
       <p class="text-xs text-white/80">Anda akan keluar dari akun aktif dan kembali ke layar login awal.</p>
       <div class="flex gap-2 pt-1">
         <button type="button" id="cancelEndSessionBtn" class="btn-ros-outline flex-1 py-2 text-xs uppercase">Batal</button>
+        <button type="button" id="confirmEndSessionBtn" class="btn-ros-rujuk flex-1 py-2 text-xs uppercase">End Session</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. HELPER ESCAPE HTML, DIREKTORI MEDIS ICD-10 & STOK OBAT ROSMEDIKA
+    // =========================================================================
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    const WRITING_GUIDE_DATA = {
+      PENYAKIT: [
+        { code: 'R51', group: 'Neurologi', term: '[R51] Headache (Sakit Kepala)', desc: 'Nyeri kepala tegang (tension headache), pusing akibat kelelahan, suara bising, atau paparan panas.' },
+        { code: 'R42', group: 'Neurologi', term: '[R42] Dizziness and giddiness (Vertigo / Pusing Berputar)', desc: 'Pusing berputar, limbung, atau gangguan keseimbangan saat berdiri lama di area konser.' },
+        { code: 'R55', group: 'Kardiovaskular / Umum', term: '[R55] Syncope and collapse (Pingsan / Vasovagal)', desc: 'Penurunan kesadaran sesaat akibat berdiri lama, kerumunan padat, dehidrasi, atau hipotensi ortostatik.' },
+        { code: 'K21.9', group: 'Gastrointestinal', term: '[K21.9] GERD without esophagitis (Acid Reflux)', desc: 'Nyeri ulu hati disertai rasa panas di dada (heartburn) dan mual akibat terlambat makan.' },
+        { code: 'K30', group: 'Gastrointestinal', term: '[K30] Functional dyspepsia (Maag / Dispepsia)', desc: 'Nyeri atau rasa penuh pada epigastrium, kembung, mual, dan sendawa.' },
+        { code: 'R11', group: 'Gastrointestinal', term: '[R11] Nausea and vomiting (Mual & Muntah)', desc: 'Keluhan mual hebat hingga muntah tanpa gejala alarm abdomen akut.' },
+        { code: 'A09', group: 'Gastrointestinal', term: '[A09] Infectious gastroenteritis and colitis (Diare Akut)', desc: 'Buang air besar cair lebih dari 3 kali sehari disertai kram perut.' },
+        { code: 'E86.0', group: 'Metabolik / Cairan', term: '[E86.0] Dehydration (Dehidrasi Ringan-Sedang)', desc: 'Kekurangan cairan tubuh akibat keringat berlebih, cuaca panas, dan kurang asupan minum.' },
+        { code: 'E16.2', group: 'Metabolik', term: '[E16.2] Hypoglycemia, unspecified (Hipoglikemia)', desc: 'Lemas, gemetar, keringat dingin, dan pusing akibat kadar gula darah rendah / belum makan.' },
+        { code: 'J06.9', group: 'Respirasi', term: '[J06.9] Acute upper respiratory infection (ISPA Akut)', desc: 'Batuk, pilek, nyeri tenggorokan, atau suara serak akibat debu dan teriakan.' },
+        { code: 'J45.909', group: 'Respirasi', term: '[J45.909] Unspecified asthma, uncomplicated (Asma Bronkial)', desc: 'Sesak napas disertai mengi (wheezing) ringan-sedang yang membaik dengan bronkodilator.' },
+        { code: 'R06.4', group: 'Respirasi / Psikogenik', term: '[R06.4] Hyperventilation (Hiperventilasi / Panic Attack)', desc: 'Napas cepat dan dalam disertai kesemutan ujung jari atau kram tangan akibat panik/sesak kerumunan.' },
+        { code: 'I10', group: 'Kardiovaskular', term: '[I10] Essential (primary) hypertension (Hipertensi)', desc: 'Peningkatan tekanan darah sistolik >= 140 mmHg atau diastolik >= 90 mmHg.' },
+        { code: 'M79.1', group: 'Muskuloskeletal', term: '[M79.1] Myalgia (Nyeri Otot / Pegal)', desc: 'Nyeri atau kaku otot betis, pinggang, atau bahu akibat berdiri atau melompat terlalu lama.' },
+        { code: 'R25.2', group: 'Muskuloskeletal', term: '[R25.2] Cramp and spasm (Kram Otot)', desc: 'Kontraksi otot mendadak dan nyeri pada ekstremitas bawah.' },
+        { code: 'S93.409A', group: 'Trauma / Ortopedi', term: '[S93.409A] Sprain of ankle (Keseleo Pergelangan Kaki)', desc: 'Cedera ligamen pergelangan kaki akibat terinjak, terpeleset, atau melompat.' },
+        { code: 'T14.0', group: 'Trauma / Luka', term: '[T14.0] Superficial injury (Luka Lecet / Memar)', desc: 'Abrasi kulit, luka gores ringan, atau hematom superficial.' },
+        { code: 'S01.90XA', group: 'Trauma / Luka', term: '[S01.90XA] Unspecified open wound of head (Luka Robek Kepala)', desc: 'Luka terbuka pada area kulit kepala atau wajah yang memerlukan perawatan luka / rujukan.' },
+        { code: 'T67.0XXA', group: 'Lingkungan', term: '[T67.0XXA] Heatstroke and sunstroke (Heat Exhaustion)', desc: 'Kelelahan panas berat dengan suhu tubuh meningkat, kulit memerah, dan pusing.' },
+        { code: 'L50.9', group: 'Dermatologi / Alergi', term: '[L50.9] Urticaria, unspecified (Biduran / Reaksi Alergi Ringan)', desc: 'Bentol kemerahan dan gatal pada kulit akibat alergi makanan, debu, atau kontak.' },
+        { code: 'N94.6', group: 'Obstetri / Ginekologi', term: '[N94.6] Dysmenorrhea, unspecified (Nyeri Haid)', desc: 'Nyeri perut bagian bawah saat menstruasi.' },
+        { code: 'R53.83', group: 'Umum', term: '[R53.83] Other fatigue (Kelelahan Fisik Umum)', desc: 'Kelelahan fisik menyeluruh tanpa defisit neurologis maupun tanda syok.' }
+      ],
+      TREATMENT: [
+        { term: 'Antasida Doen 1-2 tab kunyah', desc: 'Diberikan pada keluhan dispepsia, nyeri ulu hati, atau acid reflux ringan.' },
+        { term: 'Ondan 4mg + OMZ 20mg 1 tab', desc: 'Kombinasi antiemetik dan penghambat pompa proton untuk mual muntah serta GERD.' },
+        { term: 'Paracetamol 500mg 1 tab', desc: 'Analgesik dan antipiretik untuk sakit kepala, nyeri ringan-sedang, atau demam.' },
+        { term: 'Ibuprofen 400mg 1 tab (sesudah makan)', desc: 'Antiinflamasi non-steroid untuk nyeri otot, keseleo, atau dismenore.' },
+        { term: 'Oralit / Cairan Elektrolit + Air Mineral', desc: 'Rehidrasi oral bertahap pada dehidrasi ringan-sedang, diare, atau kelelahan panas.' },
+        { term: 'Teh Manis Hangat / Glukosa Oral', desc: 'Penanganan awal hipoglikemia ringan, lemas, dan pasca-syncope.' },
+        { term: 'Oksigenasi Nasal Kanul 2-4 Lpm', desc: 'Terapi oksigen suportif pada sesak napas, pasca-pingsan, atau saturasi menurun.' },
+        { term: 'Nebulisasi Salbutamol 2.5mg / Inhaler', desc: 'Bronkodilator untuk serangan asma akut ringan-sedang.' },
+        { term: 'Wound Care NaCl 0.9% + Povidone Iodine + Kassa Steril', desc: 'Pembersihan luka lecet/robek dengan antiseptik dan penutupan balutan steril.' },
+        { term: 'Kompres Dingin (Cold Pack) + Elastic Bandage', desc: 'Penanganan awal memar, keseleo (RICE: Rest, Ice, Compression, Elevation).' },
+        { term: 'Cetirizine 10mg 1 tab', desc: 'Antihistamin oral untuk urtikaria / reaksi alergi ringan.' },
+        { term: 'Observasi TTV Berkala & Posisi Syok / Trendelenburg', desc: 'Baringkan pasien terlentang dengan tungkai ditinggikan 15-30 derajat dan pantau TTV tiap 10-15 menit.' }
+      ]
+    };
+
+    const ROSMEDIKA_CARD_STOCK = [
+      'Antasida Doen Tab',
+      'Omeprazole (OMZ) 20mg Caps',
+      'Ondansetron 4mg Tab',
+      'Paracetamol 500mg Tab',
+      'Ibuprofen 400mg Tab',
+      'Asam Mefenamat 500mg Tab',
+      'Cetirizine 10mg Tab',
+      'Loratadine 10mg Tab',
+      'Oralit Sachet',
+      'Loperamide 2mg Tab',
+      'Attapulgite Tab',
+      'Salbutamol Inhaler / Nebules',
+      'N-Acetylcysteine 200mg Caps',
+      'Ambroxol 30mg Tab',
+      'Dexamethasone 0.5mg Tab',
+      'Amlodipine 5mg Tab',
+      'Captopril 25mg Tab',
+      'Vitamin C 500mg Tab',
+      'Vitamin B Complex Tab',
+      'NaCl 0.9% 100ml / 500ml',
+      'Povidone Iodine 10%',
+      'Kassa Steril & Plester',
+      'Elastic Bandage 3" / 4"',
+      'Ethyl Chloride Spray',
+      'Counterpain / Gel Analgesik',
+      'Oksigen Tabung Portable'
+    ];
+
+    const ROSMEDIKA_DRUG_ALIASES = [
+      { drug: 'Antasida Doen Tab', patterns: ['antasida', 'antacid'] },
+      { drug: 'Omeprazole (OMZ) 20mg Caps', patterns: ['omz', 'omeprazole'] },
+      { drug: 'Ondansetron 4mg Tab', patterns: ['ondan', 'ondansetron'] },
+      { drug: 'Paracetamol 500mg Tab', patterns: ['paracetamol', 'pct', 'sanmol', 'panadol'] },
+      { drug: 'Ibuprofen 400mg Tab', patterns: ['ibuprofen', 'proris'] },
+      { drug: 'Asam Mefenamat 500mg Tab', patterns: ['mefenamat', 'ponstan'] },
+      { drug: 'Cetirizine 10mg Tab', patterns: ['cetirizine', 'incidal'] },
+      { drug: 'Oralit Sachet', patterns: ['oralit', 'elektrolit', 'pocari'] },
+      { drug: 'Salbutamol Inhaler / Nebules', patterns: ['salbutamol', 'ventolin', 'nebul'] },
+      { drug: 'NaCl 0.9% 100ml / 500ml', patterns: ['nacl', 'wound care', 'infus'] },
+      { drug: 'Elastic Bandage 3" / 4"', patterns: ['elastic bandage', 'perban elastis', 'rice'] },
+      { drug: 'Oksigen Tabung Portable', patterns: ['oksigen', 'o2', 'nasal kanul'] }
+    ];
+
+    let activeWritingGuideTab = 'ALL';
+    let logoTapCount = 0;
+    let logoTapTimer = null;
+
     function renderD3DonutPieChart(containerId, dataItems, colors, metaInfo = {}) {
       const container = document.getElementById(containerId);
       if (!container) return;
@@ -3923,7 +4030,6 @@
       `;
     }
 
-    // Mengompres file gambar ke Data URL dengan batas resolusi maksimum tanpa memotong aspek rasio
     function compressImageFileToDataUrl(file, maxDim = 1280, quality = 0.85) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -4763,141 +4869,6 @@
         .join('');
     }
 
-    function renderD3DonutPieChart(containerId, dataItems, colors) {
-      const container = document.getElementById(containerId);
-      if (!container) return;
-      if (!dataItems || dataItems.length === 0 || typeof window.d3 === 'undefined') {
-        container.innerHTML = '<p class="text-xs text-white/75 py-6 text-center">Belum ada data.</p>';
-        return;
-      }
-
-      container.innerHTML = '';
-      const width = 220;
-      const height = 165;
-      const radius = Math.min(width, height) / 2 - 10;
-
-      const svg = window.d3
-        .select(container)
-        .append('svg')
-        .attr('viewBox', `0 0 ${width} ${height}`)
-        .attr('class', 'w-full h-36 mx-auto');
-
-      const g = svg.append('g').attr('transform', `translate(${width / 2}, ${height / 2})`);
-      const pie = window.d3.pie().value((d) => d.value).sort(null);
-      const arc = window.d3.arc().innerRadius(radius * 0.52).outerRadius(radius);
-
-      const tooltip = document.getElementById('d3Tooltip');
-
-      g.selectAll('path')
-        .data(pie(dataItems))
-        .enter()
-        .append('path')
-        .attr('d', arc)
-        .attr('fill', (_, i) => colors[i % colors.length])
-        .attr('stroke', '#13224E')
-        .attr('stroke-width', 2)
-        .on('mousemove', (event, d) => {
-          if (!tooltip) return;
-          tooltip.style.opacity = '1';
-          tooltip.style.left = `${event.clientX + 12}px`;
-          tooltip.style.top = `${event.clientY - 24}px`;
-          tooltip.textContent = `${d.data.label}: ${d.data.value} (${d.data.pct}%)`;
-        })
-        .on('mouseleave', () => {
-          if (tooltip) tooltip.style.opacity = '0';
-        });
-
-      const legendHtml = dataItems
-        .slice(0, 4)
-        .map(
-          (item, i) => `
-          <div class="flex items-center justify-between gap-1.5 text-[10px]">
-            <span class="flex items-center gap-1.5 truncate text-white/90 font-bold">
-              <span class="h-2 w-2 shrink-0 rounded-full" style="background:${colors[i % colors.length]}"></span>
-              <span class="truncate">${escapeHtml(item.label)}</span>
-            </span>
-            <span class="shrink-0 font-mono-digital font-black text-white">${item.pct}%</span>
-          </div>
-        `
-        )
-        .join('');
-
-      const legendDiv = document.createElement('div');
-      legendDiv.className = 'mt-1.5 space-y-1';
-      legendDiv.innerHTML = legendHtml;
-      container.appendChild(legendDiv);
-    }
-
-    function computeAnalyticsBuckets(records) {
-      const total = records.length;
-      const toSortedItems = (mapObj, limit = 5) =>
-        Array.from(mapObj.entries())
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, limit)
-          .map(([label, value]) => ({
-            label,
-            value,
-            pct: total > 0 ? ((value / total) * 100).toFixed(1) : '0.0'
-          }));
-
-      const illnessMap = new Map();
-      const ticketMap = new Map();
-      const genderMap = new Map();
-      const ageMap = new Map([
-        ['< 18 Thn', 0],
-        ['18 - 25 Thn', 0],
-        ['26 - 35 Thn', 0],
-        ['> 35 Thn', 0]
-      ]);
-
-      records.forEach((r) => {
-        const ill = String(r.jenisPenyakit || 'Lainnya').trim();
-        illnessMap.set(ill, (illnessMap.get(ill) || 0) + 1);
-
-        const tkt = String(r.kategoriTiket || 'Umum').trim();
-        ticketMap.set(tkt, (ticketMap.get(tkt) || 0) + 1);
-
-        const gdr = r.jenisKelamin === 'Perempuan' ? 'Perempuan' : 'Laki-laki';
-        genderMap.set(gdr, (genderMap.get(gdr) || 0) + 1);
-
-        const age = Number(r.umur) || 0;
-        if (age < 18) ageMap.set('< 18 Thn', ageMap.get('< 18 Thn') + 1);
-        else if (age <= 25) ageMap.set('18 - 25 Thn', ageMap.get('18 - 25 Thn') + 1);
-        else if (age <= 35) ageMap.set('26 - 35 Thn', ageMap.get('26 - 35 Thn') + 1);
-        else ageMap.set('> 35 Thn', ageMap.get('> 35 Thn') + 1);
-      });
-
-      const ageItems = Array.from(ageMap.entries())
-        .filter(([, v]) => v > 0)
-        .map(([label, value]) => ({
-          label,
-          value,
-          pct: total > 0 ? ((value / total) * 100).toFixed(1) : '0.0'
-        }));
-
-      return {
-        total,
-        topIllness: toSortedItems(illnessMap, 5),
-        topTicket: toSortedItems(ticketMap, 5),
-        genderItems: toSortedItems(genderMap, 4),
-        ageItems
-      };
-    }
-
-    function renderAnalyticsCharts() {
-      const records = getEffectiveRecordsForView();
-      const buckets = computeAnalyticsBuckets(records);
-      const palette = ['#38BDF8', '#10B981', '#FACC15', '#F472B6', '#A78BFA', '#FB923C'];
-
-      renderD3HorizontalBarChart('d3IllnessChartContainer', buckets.topIllness, palette);
-      renderD3HorizontalBarChart('d3TicketChartContainer', buckets.topTicket, palette);
-
-      renderD3DonutPieChart('d3IllnessPieContainer', buckets.topIllness, palette);
-      renderD3DonutPieChart('d3TicketPieContainer', buckets.topTicket, palette);
-      renderD3DonutPieChart('d3GenderPieContainer', buckets.genderItems, ['#0B0D14', '#EC4899']);
-      renderD3DonutPieChart('d3AgePieContainer', buckets.ageItems, ['#10B981', '#38BDF8', '#FACC15', '#F472B6']);
-    }
-
     // =========================================================================
     // 12. RENDER LOG PASIEN UTAMA & LOG PASIEN RUJUKAN
     // =========================================================================
@@ -4959,6 +4930,9 @@
       const totalPages = Math.max(1, Math.ceil(totalCount / LOG_PAGE_SIZE));
       if (logCurrentPage > totalPages) logCurrentPage = totalPages;
       if (logCurrentPage < 1) logCurrentPage = 1;
+
+      const hintBadge = document.getElementById('logSwipeHintBadge');
+      if (hintBadge) hintBadge.classList.toggle('hidden', totalPages <= 1);
 
       const startIdx = (logCurrentPage - 1) * LOG_PAGE_SIZE;
       const pageItems = filtered.slice(startIdx, startIdx + LOG_PAGE_SIZE);
@@ -5101,6 +5075,9 @@
       const totalPages = Math.max(1, Math.ceil(totalCount / LOG_PAGE_SIZE));
       if (rujukCurrentPage > totalPages) rujukCurrentPage = totalPages;
       if (rujukCurrentPage < 1) rujukCurrentPage = 1;
+
+      const hintBadge = document.getElementById('rujukSwipeHintBadge');
+      if (hintBadge) hintBadge.classList.toggle('hidden', totalPages <= 1);
 
       const startIdx = (rujukCurrentPage - 1) * LOG_PAGE_SIZE;
       const pageItems = filtered.slice(startIdx, startIdx + LOG_PAGE_SIZE);
@@ -5475,6 +5452,23 @@
       drawDonutPanel(1300, 995, 570, 645, 'PIE CHART JENIS KELAMIN', buckets.genderItems, ['#0B0D14', '#EC4899', '#38BDF8', '#FACC15']);
       drawDonutPanel(1910, 995, 570, 645, 'PIE CHART KELOMPOK UMUR', buckets.ageItems, ['#10B981', '#38BDF8', '#FACC15', '#F472B6', '#A78BFA', '#FB923C']);
 
+      const safeEventName = (selectedRos00Event || 'SemuaEvent').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const filename = `ROS_Analitik_${safeEventName}_${wib.dateIso}.png`;
+      exportCanvasToSafePngDownload(canvas, filename, 'Ringkasan Analitik PNG berhasil diunduh.');
+    }
+
+    // =========================================================================
+    // 14. PANDUAN PENULISAN ICD-10 & TREATMENT (KETUK LOGO ROS 3X)
+    // =========================================================================
+    function renderWritingGuideModalLists() {
+      const searchQ = String(document.getElementById('writingGuideSearchInput')?.value || '').trim().toLowerCase();
+      const dBadge = document.getElementById('guideDiseaseCountBadge');
+      const tBadge = document.getElementById('guideTreatmentCountBadge');
+      const diseaseCol = document.getElementById('guideDiseaseColumn');
+      const treatmentCol = document.getElementById('guideTreatmentColumn');
+      const diseaseList = document.getElementById('guideDiseaseList');
+      const treatmentList = document.getElementById('guideTreatmentList');
+
       const filteredDiseases = WRITING_GUIDE_DATA.PENYAKIT.filter(
         (d) =>
           !searchQ ||
@@ -5789,6 +5783,10 @@
       if (pageNumber === 2) {
         entrySec?.classList.add('hidden');
         logSec?.classList.remove('hidden');
+        const foldBody = logSec?.querySelector('.fold-body');
+        const foldTri = logSec?.querySelector('.ros-expand-triangle');
+        foldBody?.classList.remove('is-folded');
+        foldTri?.classList.remove('is-collapsed');
         p1Btn?.classList.remove('btn-ros-primary');
         p1Btn?.classList.add('btn-ros-outline');
         p2Btn?.classList.remove('btn-ros-outline');
@@ -5864,6 +5862,23 @@
     // =========================================================================
     // 18. MASUK SESI AUTENTIKASI (ROS00 vs PETUGAS ROS01-ROS30)
     // =========================================================================
+    function setGenderSelection(genderVal) {
+      const normalized = genderVal === 'Perempuan' ? 'Perempuan' : 'Laki-laki';
+      const selectEl = document.getElementById('jenisKelaminSelect');
+      if (selectEl) selectEl.value = normalized;
+
+      document.querySelectorAll('[data-gender-choice]').forEach((btn) => {
+        const isSelected = btn.dataset.genderChoice === normalized;
+        btn.classList.toggle('is-gender-selected', isSelected);
+        btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+        if (btn.dataset.genderChoice === 'Laki-laki') {
+          btn.textContent = isSelected ? '✓ Laki-laki (L)' : 'Laki-laki (L)';
+        } else {
+          btn.textContent = isSelected ? '✓ Perempuan (P)' : 'Perempuan (P)';
+        }
+      });
+    }
+
     function enterAuthenticatedApp(sessionObj) {
       currentUser = String(sessionObj.username || '').toUpperCase();
       currentStaffName = String(sessionObj.staffName || '').trim();
@@ -5939,6 +5954,12 @@
         document.getElementById('referredLogSection')?.classList.add('hidden');
         document.getElementById('staffPageNavBar')?.classList.remove('hidden');
 
+        // Buka otomatis form input data pasien saat petugas masuk ke Halaman 1
+        const entryForm = document.getElementById('medicalEntryForm');
+        const entryCard = entryForm?.closest('[data-fold-section]');
+        entryForm?.classList.remove('is-folded');
+        entryCard?.querySelector('.ros-expand-triangle')?.classList.remove('is-collapsed');
+
         syncActivePoskoUi();
         updateBatchCooldownUi();
         switchStaffPage(1);
@@ -5961,7 +5982,6 @@
     }
 
     function resetDeviceToDefaultCleanState() {
-      // Hapus seluruh jejak sesi, identitas perangkat, cooldown batch, dan cache lokal agar start fresh
       [
         STORAGE_KEYS.ACTIVE_SESSION,
         STORAGE_KEYS.DEVICE_ID,
@@ -5978,10 +5998,8 @@
         window.sessionStorage.clear();
       } catch (e) {}
 
-      // Buat Device ID baru tanpa menyimpan jejak device lama
       DEVICE_INSTANCE_ID = getOrCreateDeviceId();
 
-      // Reset seluruh state in-memory ke kondisi awal
       allRecords = [];
       activatedEventVenues = [];
       activeStaffDevices = [];
@@ -5994,7 +6012,6 @@
       logCurrentPage = 1;
       rujukCurrentPage = 1;
 
-      // Reset form login kembali ke default ROS01 tanpa sisa nama petugas/event/posko
       const loginUserSel = document.getElementById('loginUsername');
       if (loginUserSel) {
         loginUserSel.value = 'ROS01';
@@ -6017,7 +6034,6 @@
       if (poskoAfterInput) poskoAfterInput.value = '';
       document.getElementById('loginErrorMsg')?.classList.add('hidden');
 
-      // Reset form input medis & batch input ke default
       document.getElementById('medicalEntryForm')?.reset();
       const repContainer = document.getElementById('replicatedDrugRowsContainer');
       if (repContainer) repContainer.innerHTML = '';
@@ -6052,7 +6068,6 @@
       currentPoskoAfter = '';
       currentLoginAt = 0;
 
-      // Reset device ke default tanpa meninggalkan jejak untuk ROS01-ROS30
       resetDeviceToDefaultCleanState();
 
       document.body.classList.add('auth-locked');
@@ -6179,7 +6194,6 @@
       setVal('editTreatment', rec.treatment || '');
       setVal('editCatatan', rec.catatan || '');
 
-      // Normalisasi daftar obat dari medicationDetails ATAU fallback dari namaObat/jumlahObat
       let medList = [];
       if (Array.isArray(rec.medicationDetails) && rec.medicationDetails.length > 0) {
         medList = rec.medicationDetails.map((m) => ({
@@ -6218,7 +6232,7 @@
     }
 
     // =========================================================================
-    // 20. INISIALISASI DOMContentLoaded & SELURUH EVENT LISTENER
+    // 20. INISIALISASI DOMContentLoaded & SELURUH EVENT LISTENER INTERAKTIF
     // =========================================================================
     document.addEventListener('DOMContentLoaded', () => {
       mergeCustomIcdIntoGuideData();
@@ -6226,13 +6240,14 @@
       updateLiveClocks();
       setInterval(updateLiveClocks, 1000);
 
-      // Default tanggal aktivasi event hari ini (WIB)
       const activateDateInput = document.getElementById('ros00ActivateDateInput');
       if (activateDateInput && !activateDateInput.value) {
         activateDateInput.value = getWibDateParts().dateIso;
       }
 
-      // Foldable sections
+      // -----------------------------------------------------------------------
+      // A. FOLDABLE SECTIONS
+      // -----------------------------------------------------------------------
       document.addEventListener('click', (e) => {
         if (e.target.closest('[data-no-fold]')) return;
         const trigger = e.target.closest('[data-fold-trigger]');
@@ -6249,6 +6264,1113 @@
         if (!willFold && section?.id === 'analyticsChartSection') {
           renderAnalyticsCharts();
         }
+      });
+
+      // -----------------------------------------------------------------------
+      // B. GERBANG LOGIN (ROS00 & ROS01 - ROS30)
+      // -----------------------------------------------------------------------
+      const loginUsernameSel = document.getElementById('loginUsername');
+      const syncLoginRoleFields = () => {
+        const isSup = String(loginUsernameSel?.value || '').toUpperCase() === 'ROS00';
+        document.getElementById('loginStaffNameContainer')?.classList.toggle('hidden', isSup);
+        document.getElementById('loginEventVenueFieldContainer')?.classList.toggle('hidden', isSup);
+        document.getElementById('loginPoskoFieldContainer')?.classList.toggle('hidden', isSup);
+      };
+      loginUsernameSel?.addEventListener('change', syncLoginRoleFields);
+      syncLoginRoleFields();
+
+      document.getElementById('toggleLoginPasswordVisibility')?.addEventListener('click', () => {
+        const pwdEl = document.getElementById('loginPassword');
+        if (!pwdEl) return;
+        pwdEl.type = pwdEl.type === 'password' ? 'text' : 'password';
+      });
+
+      document.getElementById('loginEventNameSelect')?.addEventListener('change', () => {
+        updateLoginEventVenueDropdowns(true);
+      });
+
+      document.getElementById('refreshLoginActivatedBtn')?.addEventListener('click', () => {
+        syncActivatedEventsForLogin(true);
+      });
+
+      document.getElementById('authLoginForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const errBox = document.getElementById('loginErrorMsg');
+        const showLoginError = (msg) => {
+          if (errBox) {
+            errBox.textContent = msg;
+            errBox.classList.remove('hidden');
+          }
+        };
+        errBox?.classList.add('hidden');
+
+        const username = String(document.getElementById('loginUsername')?.value || '').trim().toUpperCase();
+        const password = String(document.getElementById('loginPassword')?.value || '').trim();
+
+        if (!isPasswordValidForUser(username, password)) {
+          showLoginError('Password tidak sesuai untuk user yang dipilih. Silakan periksa kembali.');
+          return;
+        }
+
+        if (username === 'ROS00') {
+          const sessionObj = {
+            username: 'ROS00',
+            staffName: 'Supervisor ROS00',
+            eventName: '',
+            venue: '',
+            sessionDate: getWibDateParts().dateIso,
+            poskoBefore: '',
+            poskoAfter: '',
+            loginAt: Date.now()
+          };
+          safeJsonSet(STORAGE_KEYS.ACTIVE_SESSION, sessionObj);
+          enterAuthenticatedApp(sessionObj);
+          showToast('Berhasil masuk sebagai Supervisor ROS00.', 'success');
+          return;
+        }
+
+        // Validasi lengkap untuk Petugas ROS01 - ROS30
+        const staffName = String(document.getElementById('loginStaffNameInput')?.value || '').trim();
+        const eventName = String(document.getElementById('loginEventNameSelect')?.value || '').trim();
+        const venue = String(document.getElementById('loginVenueSelect')?.value || '').trim();
+        const poskoBefore = String(document.getElementById('loginPoskoBeforeInput')?.value || '').trim();
+        const poskoAfter = String(document.getElementById('loginPoskoAfterInput')?.value || '').trim();
+
+        const expandFoldBox = (containerId) => {
+          const box = document.getElementById(containerId);
+          box?.querySelector('.fold-body')?.classList.remove('is-folded');
+          box?.querySelector('.ros-expand-triangle')?.classList.remove('is-collapsed');
+        };
+
+        if (!staffName) {
+          showLoginError('Nama Petugas wajib diisi.');
+          document.getElementById('loginStaffNameInput')?.focus();
+          return;
+        }
+        if (!eventName || !venue) {
+          expandFoldBox('loginEventVenueFieldContainer');
+          showLoginError('Pilih Event & Venue aktif dari ROS00 terlebih dahulu (klik Sync ROS00 jika belum muncul).');
+          return;
+        }
+        if (!poskoBefore || !poskoAfter) {
+          expandFoldBox('loginPoskoFieldContainer');
+          showLoginError('Nama Posko Before dan Nama Posko After wajib diisi.');
+          return;
+        }
+
+        const matchedCfg = getNormalizedActivatedEvents().find(
+          (item) => item.eventName === eventName && item.venue === venue
+        );
+
+        const sessionObj = {
+          username,
+          staffName,
+          eventName,
+          venue,
+          sessionDate: matchedCfg?.eventDate || getWibDateParts().dateIso,
+          poskoBefore,
+          poskoAfter,
+          loginAt: Date.now()
+        };
+
+        safeJsonSet(STORAGE_KEYS.ACTIVE_SESSION, sessionObj);
+        enterAuthenticatedApp(sessionObj);
+        showToast(`Selamat bertugas, ${staffName} (${username})!`, 'success');
+
+        await callGasPost({
+          action: 'staff_login',
+          ...sessionObj,
+          deviceId: DEVICE_INSTANCE_ID
+        });
+      });
+
+      // -----------------------------------------------------------------------
+      // C. LOGO ROS TRIPLE-TAP & PANDUAN PENULISAN ICD-10
+      // -----------------------------------------------------------------------
+      ['loginRosLogoBtn', 'sidebarRosLogoBtn', 'headerRosLogoBtn'].forEach((id) => {
+        document.getElementById(id)?.addEventListener('click', handleRosLogoTripleTap);
+      });
+
+      document.getElementById('openWritingGuideFromFormBtn')?.addEventListener('click', openWritingGuideModal);
+      document.getElementById('closeWritingGuideBtn')?.addEventListener('click', () => {
+        const modal = document.getElementById('writingGuideModal');
+        modal?.classList.add('hidden');
+        modal?.classList.remove('flex');
+      });
+
+      document.querySelectorAll('[data-guide-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeWritingGuideTab = btn.dataset.guideTab || 'ALL';
+          document.querySelectorAll('[data-guide-tab]').forEach((b) => {
+            const active = b.dataset.guideTab === activeWritingGuideTab;
+            b.classList.toggle('btn-ros-primary', active);
+            b.classList.toggle('btn-ros-outline', !active);
+          });
+          renderWritingGuideModalLists();
+        });
+      });
+
+      document.getElementById('writingGuideSearchInput')?.addEventListener('input', renderWritingGuideModalLists);
+
+      // -----------------------------------------------------------------------
+      // D. HEADER CONTROLS, TEMP LOGOUT, END SESSION & END INPUT DATA
+      // -----------------------------------------------------------------------
+      document.getElementById('manualLockBtn')?.addEventListener('click', lockScreenTemporaryLogout);
+      document.getElementById('ros00TempLogoutBtn')?.addEventListener('click', lockScreenTemporaryLogout);
+
+      document.getElementById('endSessionBtn')?.addEventListener('click', () => {
+        const m = document.getElementById('confirmEndSessionModal');
+        m?.classList.remove('hidden');
+        m?.classList.add('flex');
+      });
+      document.getElementById('cancelEndSessionBtn')?.addEventListener('click', () => {
+        const m = document.getElementById('confirmEndSessionModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      });
+      document.getElementById('confirmEndSessionBtn')?.addEventListener('click', async () => {
+        const m = document.getElementById('confirmEndSessionModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+        await performFullSessionLogout(true);
+      });
+
+      document.getElementById('ros00EndInputDataBtn')?.addEventListener('click', () => {
+        const m = document.getElementById('confirmEndInputDataModal');
+        const pwd = document.getElementById('endInputDataPasswordInput');
+        if (pwd) pwd.value = '';
+        document.getElementById('endInputDataPasswordError')?.classList.add('hidden');
+        m?.classList.remove('hidden');
+        m?.classList.add('flex');
+      });
+      document.getElementById('cancelEndInputDataBtn')?.addEventListener('click', () => {
+        const m = document.getElementById('confirmEndInputDataModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      });
+      document.getElementById('endInputDataConfirmForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const pwd = String(document.getElementById('endInputDataPasswordInput')?.value || '').trim();
+        if (!isPasswordValidForUser('ROS00', pwd)) {
+          document.getElementById('endInputDataPasswordError')?.classList.remove('hidden');
+          return;
+        }
+        activatedEventVenues = [];
+        activeStaffDevices = [];
+        safeJsonSet(STORAGE_KEYS.ACTIVATED_EVENTS, []);
+        safeJsonSet(STORAGE_KEYS.ACTIVE_STAFF, []);
+        const m = document.getElementById('confirmEndInputDataModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+        syncRos00EventFilterDropdowns();
+        refreshAllDashboardViews();
+        showToast('Seluruh sesi petugas dan event aktif telah diakhiri.', 'warning');
+        await callGasPost({ action: 'end_input_data' });
+      });
+
+      // -----------------------------------------------------------------------
+      // E. NAVIGASI HALAMAN PETUGAS & SIDEBAR ROS00
+      // -----------------------------------------------------------------------
+      document.getElementById('navPage1Btn')?.addEventListener('click', () => switchStaffPage(1));
+      document.getElementById('navPage2Btn')?.addEventListener('click', () => switchStaffPage(2));
+
+      document.getElementById('openRos00SidebarMobileBtn')?.addEventListener('click', () => {
+        document.getElementById('ros00Sidebar')?.classList.remove('-translate-x-full');
+        document.getElementById('ros00SidebarBackdrop')?.classList.remove('hidden');
+      });
+      const closeMobileSidebar = () => {
+        document.getElementById('ros00Sidebar')?.classList.add('-translate-x-full');
+        document.getElementById('ros00SidebarBackdrop')?.classList.add('hidden');
+      };
+      document.getElementById('closeRos00SidebarMobileBtn')?.addEventListener('click', closeMobileSidebar);
+      document.getElementById('ros00SidebarBackdrop')?.addEventListener('click', closeMobileSidebar);
+
+      document.querySelectorAll('[data-ros00-view]').forEach((btn) => {
+        btn.addEventListener('click', () => switchRos00SidebarView(btn.dataset.ros00View));
+      });
+
+      document.getElementById('headerCyclePrevBtn')?.addEventListener('click', () => cycleRos00EventVenuePair(-1));
+      document.getElementById('sidebarCyclePrevBtn')?.addEventListener('click', () => cycleRos00EventVenuePair(-1));
+      document.getElementById('headerCycleNextBtn')?.addEventListener('click', () => cycleRos00EventVenuePair(1));
+      document.getElementById('sidebarCycleNextBtn')?.addEventListener('click', () => cycleRos00EventVenuePair(1));
+
+      document.addEventListener('keydown', (e) => {
+        if (currentUser === 'ROS00' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h') {
+          e.preventDefault();
+          cycleRos00EventVenuePair(e.shiftKey ? -1 : 1);
+        }
+      });
+
+      document.getElementById('sidebarCleanseDashboardBtn')?.addEventListener('click', cleanseRos00DashboardView);
+      document.getElementById('ros00CleanseDashboardBtn')?.addEventListener('click', cleanseRos00DashboardView);
+
+      const triggerManualRefresh = async () => {
+        if (currentUser === 'ROS00') await fetchRos00SnapshotFromBackend(true);
+        else await fetchStaffSnapshotAndHeartbeat(true);
+      };
+      document.getElementById('sidebarRefreshBtn')?.addEventListener('click', triggerManualRefresh);
+      document.getElementById('ros00RefreshDataBtn')?.addEventListener('click', triggerManualRefresh);
+      document.querySelectorAll('[data-trigger-global-refresh]').forEach((btn) => {
+        btn.addEventListener('click', triggerManualRefresh);
+      });
+
+      // Export CSV / PNG Modal
+      const openExportAuthModal = (type) => {
+        pendingExportType = type;
+        const titleEl = document.getElementById('exportModalTitle');
+        const descEl = document.getElementById('exportModalDesc');
+        const pwdEl = document.getElementById('exportPasswordInput');
+        if (titleEl) titleEl.textContent = type === 'CSV' ? 'Otorisasi Export CSV' : 'Otorisasi Export PNG';
+        if (descEl) {
+          descEl.textContent =
+            type === 'CSV'
+              ? 'Masukkan password ROS00 untuk mengunduh log rekam medis pasien dalam format CSV.'
+              : 'Masukkan password ROS00 untuk mengunduh ringkasan analitik & grafik dalam format PNG.';
+        }
+        if (pwdEl) pwdEl.value = '';
+        document.getElementById('exportPasswordError')?.classList.add('hidden');
+        const m = document.getElementById('exportPasswordModal');
+        m?.classList.remove('hidden');
+        m?.classList.add('flex');
+      };
+      document.getElementById('sidebarExportCsvBtn')?.addEventListener('click', () => openExportAuthModal('CSV'));
+      document.getElementById('sidebarExportPngBtn')?.addEventListener('click', () => openExportAuthModal('PNG'));
+
+      const closeExportModal = () => {
+        const m = document.getElementById('exportPasswordModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      };
+      document.getElementById('closeExportModalBtn')?.addEventListener('click', closeExportModal);
+      document.getElementById('cancelExportModalBtn')?.addEventListener('click', closeExportModal);
+      document.getElementById('exportPasswordForm')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const pwd = String(document.getElementById('exportPasswordInput')?.value || '').trim();
+        if (!isPasswordValidForUser('ROS00', pwd)) {
+          document.getElementById('exportPasswordError')?.classList.remove('hidden');
+          return;
+        }
+        closeExportModal();
+        if (pendingExportType === 'CSV') downloadFilteredRecordsCsv();
+        else if (pendingExportType === 'PNG') downloadAnalyticsSummaryPng();
+      });
+
+      // -----------------------------------------------------------------------
+      // F. ROS00 EVENT SETTING, DIREKTORI ICD-10 & FILTER EVENT/VENUE
+      // -----------------------------------------------------------------------
+      const venueSelectEl = document.getElementById('ros00ActivateVenueSelect');
+      const venueManualEl = document.getElementById('ros00ActivateVenueManual');
+      venueSelectEl?.addEventListener('change', () => {
+        const isManual = venueSelectEl.value === '__MANUAL__';
+        venueManualEl?.classList.toggle('hidden', !isManual);
+        if (venueManualEl) venueManualEl.required = isManual;
+      });
+
+      document.getElementById('ros00ActivateForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const eventName = String(document.getElementById('ros00ActivateEventInput')?.value || '').trim();
+        const rawVenue = String(venueSelectEl?.value || '').trim();
+        const venue = rawVenue === '__MANUAL__' ? String(venueManualEl?.value || '').trim() : rawVenue;
+        const eventDate = String(document.getElementById('ros00ActivateDateInput')?.value || getWibDateParts().dateIso).trim();
+
+        if (!eventName || !venue) {
+          showToast('Nama Event dan Venue wajib diisi.', 'warning');
+          return;
+        }
+
+        const newCfg = {
+          eventName,
+          venue,
+          eventDate,
+          activePoskoPhase: 'before',
+          activatedAt: getWibDateParts().timestampFull
+        };
+
+        const idx = activatedEventVenues.findIndex(
+          (item) => item.eventName === eventName && item.venue === venue
+        );
+        if (idx >= 0) activatedEventVenues[idx] = newCfg;
+        else activatedEventVenues.push(newCfg);
+
+        safeJsonSet(STORAGE_KEYS.ACTIVATED_EVENTS, activatedEventVenues);
+        document.getElementById('ros00ActivateEventInput').value = '';
+        if (venueManualEl) {
+          venueManualEl.value = '';
+          venueManualEl.classList.add('hidden');
+        }
+        if (venueSelectEl) venueSelectEl.value = '';
+
+        applyRos00EventVenueSelection(eventName, venue);
+        showToast(`Event "${eventName}" di "${venue}" berhasil diaktivasi.`, 'success');
+        await callGasPost({ action: 'activate_event', eventConfig: newCfg });
+      });
+
+      // Switch Posko Modal
+      document.getElementById('cancelSwitchPoskoBtn')?.addEventListener('click', () => {
+        const m = document.getElementById('confirmSwitchPoskoModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      });
+      document.getElementById('switchPoskoConfirmForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const pwd = String(document.getElementById('switchPoskoPasswordInput')?.value || '').trim();
+        if (!isPasswordValidForUser('ROS00', pwd)) {
+          document.getElementById('switchPoskoPasswordError')?.classList.remove('hidden');
+          return;
+        }
+        const list = getNormalizedActivatedEvents();
+        const target = list[pendingSwitchPoskoIdx];
+        if (target) {
+          target.activePoskoPhase = target.activePoskoPhase === 'after' ? 'before' : 'after';
+          activatedEventVenues = list;
+          safeJsonSet(STORAGE_KEYS.ACTIVATED_EVENTS, activatedEventVenues);
+          syncRos00EventFilterDropdowns();
+          refreshAllDashboardViews();
+          showToast(
+            `Status posko dialihkan ke ${target.activePoskoPhase === 'after' ? 'POSKO AFTER ON' : 'POSKO BEFORE ON'}.`,
+            'success'
+          );
+          await callGasPost({
+            action: 'switch_posko',
+            eventName: target.eventName,
+            venue: target.venue,
+            activePoskoPhase: target.activePoskoPhase
+          });
+        }
+        const m = document.getElementById('confirmSwitchPoskoModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      });
+
+      // Deactivate Event Modal
+      document.getElementById('cancelDeactivateEventBtn')?.addEventListener('click', () => {
+        const m = document.getElementById('confirmDeactivateEventModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      });
+      document.getElementById('deactivateEventConfirmForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const pwd = String(document.getElementById('deactivateEventPasswordInput')?.value || '').trim();
+        if (!isPasswordValidForUser('ROS00', pwd)) {
+          document.getElementById('deactivateEventPasswordError')?.classList.remove('hidden');
+          return;
+        }
+        const list = getNormalizedActivatedEvents();
+        const target = list[pendingDeactivateEventIdx];
+        if (target) {
+          list.splice(pendingDeactivateEventIdx, 1);
+          activatedEventVenues = list;
+          safeJsonSet(STORAGE_KEYS.ACTIVATED_EVENTS, activatedEventVenues);
+          syncRos00EventFilterDropdowns();
+          refreshAllDashboardViews();
+          showToast(`Event "${target.eventName}" (${target.venue}) dinonaktifkan.`, 'info');
+          await callGasPost({
+            action: 'deactivate_event',
+            eventName: target.eventName,
+            venue: target.venue
+          });
+        }
+        const m = document.getElementById('confirmDeactivateEventModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      });
+
+      // Kick Device Modal
+      document.getElementById('cancelKickDeviceBtn')?.addEventListener('click', () => {
+        const m = document.getElementById('confirmKickDeviceModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      });
+      document.getElementById('kickDeviceConfirmForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const pwd = String(document.getElementById('kickDevicePasswordInput')?.value || '').trim();
+        if (!isPasswordValidForUser('ROS00', pwd)) {
+          document.getElementById('kickDevicePasswordError')?.classList.remove('hidden');
+          return;
+        }
+        if (pendingKickUsername) {
+          activeStaffDevices = activeStaffDevices.filter((s) => s.username !== pendingKickUsername);
+          safeJsonSet(STORAGE_KEYS.ACTIVE_STAFF, activeStaffDevices);
+          renderRos00ActiveStaffList();
+          showToast(`Perangkat petugas ${pendingKickUsername} telah dimatikan.`, 'warning');
+          await callGasPost({ action: 'kick_device', username: pendingKickUsername });
+        }
+        const m = document.getElementById('confirmKickDeviceModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      });
+
+      // Tambah Direktori ICD-10 (ROS00)
+      document.getElementById('ros00AddIcdForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const code = String(document.getElementById('ros00IcdCodeInput')?.value || '').trim().toUpperCase();
+        const name = String(document.getElementById('ros00IcdNameInput')?.value || '').trim();
+        if (!code || !name) return;
+
+        const icdEntry = {
+          code,
+          group: 'Tambahan ROS00',
+          term: `[${code}] ${name}`,
+          name,
+          desc: 'Kode ICD-10 ditambahkan oleh Supervisor ROS00.',
+          isCustomRos00: true
+        };
+        mergeCustomIcdIntoGuideData([icdEntry]);
+        document.getElementById('ros00AddIcdForm')?.reset();
+        showToast(`Kode ICD-10 ${code} berhasil ditambahkan ke direktori.`, 'success');
+        await callGasPost({ action: 'add_custom_icd', icd: icdEntry });
+      });
+
+      // Sinkronisasi Dropdown Filter Event & Venue (ROS00)
+      ['ros00EventSelect', 'statsEventSelect', 'chartEventSelect', 'logRos00EventSelect'].forEach((id) => {
+        document.getElementById(id)?.addEventListener('change', (e) => {
+          applyRos00EventVenueSelection(e.target.value, 'ALL');
+        });
+      });
+      ['ros00VenueFilterSelect', 'logRos00VenueSelect'].forEach((id) => {
+        document.getElementById(id)?.addEventListener('change', (e) => {
+          applyRos00EventVenueSelection(selectedRos00Event, e.target.value);
+        });
+      });
+
+      // -----------------------------------------------------------------------
+      // G. FORM INPUT PASIEN & BATCH INPUT (PETUGAS ROS01 - ROS30)
+      // -----------------------------------------------------------------------
+      document.querySelectorAll('[data-gender-choice]').forEach((btn) => {
+        btn.addEventListener('click', () => setGenderSelection(btn.dataset.genderChoice));
+      });
+
+      // Quick-fill chips
+      document.querySelectorAll('[data-fill-target]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          const targetId = chip.dataset.fillTarget;
+          const val = chip.dataset.fillValue || '';
+          const mode = chip.dataset.fillMode || 'replace';
+          const inputEl = document.getElementById(targetId);
+          if (!inputEl) return;
+
+          if (mode === 'append' && inputEl.value.trim()) {
+            const parts = inputEl.value.split(',').map((s) => s.trim()).filter(Boolean);
+            if (!parts.includes(val)) parts.push(val);
+            inputEl.value = parts.join(', ');
+          } else {
+            inputEl.value = val;
+          }
+
+          if (targetId === 'treatmentInput') {
+            syncNamaObatFromTreatment(inputEl.value);
+          }
+          inputEl.focus();
+        });
+      });
+
+      // Diagnosis / Keluhan Inline Suggestions
+      const illnessInputEl = document.getElementById('jenisPenyakitInput');
+      illnessInputEl?.addEventListener('focus', (e) => renderIllnessInlineSuggestions(e.target.value));
+      illnessInputEl?.addEventListener('input', (e) => renderIllnessInlineSuggestions(e.target.value));
+      document.getElementById('closeIllnessSuggestionBtn')?.addEventListener('click', () => {
+        document.getElementById('illnessSuggestionBox')?.classList.add('hidden');
+      });
+
+      // Treatment & Nama Obat Inline Suggestions + Multi-Obat Replica
+      const treatmentInputEl = document.getElementById('treatmentInput');
+      treatmentInputEl?.addEventListener('input', (e) => syncNamaObatFromTreatment(e.target.value));
+
+      const namaObatInputEl = document.getElementById('namaObatInput');
+      namaObatInputEl?.addEventListener('focus', (e) => renderDrugInlineSuggestions(e.target.value));
+      namaObatInputEl?.addEventListener('input', (e) => {
+        namaObatInputEl.dataset.autoSynced = '0';
+        renderDrugInlineSuggestions(e.target.value);
+      });
+      document.getElementById('closeDrugSuggestionBtn')?.addEventListener('click', () => {
+        document.getElementById('drugSuggestionBox')?.classList.add('hidden');
+      });
+
+      document.getElementById('addDrugReplicaBtn')?.addEventListener('click', () => {
+        const container = document.getElementById('replicatedDrugRowsContainer');
+        if (!container) return;
+        container.insertAdjacentHTML('beforeend', createDrugReplicaRowHtml('', '', false));
+      });
+
+      document.getElementById('resetMedicalEntryFormBtn')?.addEventListener('click', () => {
+        document.getElementById('medicalEntryForm')?.reset();
+        const rep = document.getElementById('replicatedDrugRowsContainer');
+        if (rep) rep.innerHTML = '';
+        setGenderSelection('Laki-laki');
+        document.getElementById('illnessSuggestionBox')?.classList.add('hidden');
+        document.getElementById('drugSuggestionBox')?.classList.add('hidden');
+        showToast('Formulir input dikosongkan.', 'info');
+      });
+
+      document.getElementById('medicalEntryForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const namaPenonton = String(document.getElementById('namaPenontonInput')?.value || '').trim();
+        const umur = String(document.getElementById('umurInput')?.value || '').trim();
+        const kategoriTiket = String(document.getElementById('kategoriTiketInput')?.value || '').trim();
+        const jenisPenyakit = String(document.getElementById('jenisPenyakitInput')?.value || '').trim();
+        const treatment = String(document.getElementById('treatmentInput')?.value || '').trim();
+        const medData = collectMedicationDetailsFromForm(false);
+
+        if (!namaPenonton || !umur || !kategoriTiket || !jenisPenyakit || !treatment || !medData.namaObat) {
+          showToast('Lengkapi semua kolom wajib (*) termasuk Nama Obat & Jumlah.', 'warning');
+          return;
+        }
+
+        const wib = getWibDateParts();
+        const activePhase = getActivePoskoPhaseForCurrentContext();
+        const newRecord = {
+          id: `ROS-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
+          timestampWib: wib.timestampFull,
+          createdAtMs: Date.now(),
+          updatedAtMs: Date.now(),
+          eventName: currentEventName,
+          venue: currentVenue,
+          sessionDate: currentSessionDate || wib.dateIso,
+          poskoBefore: currentPoskoBefore,
+          poskoAfter: currentPoskoAfter,
+          activePoskoPhase: activePhase,
+          boxObat: String(document.getElementById('boxObatSelect')?.value || 'BOX 01').trim(),
+          namaPenonton,
+          umur,
+          jenisKelamin: document.getElementById('jenisKelaminSelect')?.value || 'Laki-laki',
+          domisili: String(document.getElementById('domisiliInput')?.value || '-').trim() || '-',
+          kategoriTiket,
+          jenisPenyakit,
+          mekanisme: String(document.getElementById('mekanismeInput')?.value || '-').trim() || '-',
+          ttv: {
+            td: String(document.getElementById('tdInput')?.value || '').trim(),
+            nadi: String(document.getElementById('nadiInput')?.value || '').trim(),
+            rr: String(document.getElementById('rrInput')?.value || '').trim(),
+            spo2: String(document.getElementById('spo2Input')?.value || '').trim(),
+            suhu: String(document.getElementById('suhuInput')?.value || '').trim(),
+            gcs: String(document.getElementById('gcsInput')?.value || '').trim()
+          },
+          ttvAddOn: null,
+          treatment,
+          namaObat: medData.namaObat,
+          jumlahObat: medData.jumlahObat,
+          medicationDetails: medData.medicationDetails,
+          catatan: String(document.getElementById('catatanInput')?.value || '-').trim() || '-',
+          submittedBy: currentUser,
+          submittedByName: currentStaffName || currentUser,
+          isReferred: false,
+          rujukDestination: '',
+          rujukTimestampWib: '',
+          incidentPhotos: []
+        };
+
+        allRecords.unshift(newRecord);
+        safeJsonSet(STORAGE_KEYS.RECORDS, allRecords);
+        expandedPhotocards.add(newRecord.id);
+
+        const prevBox = newRecord.boxObat;
+        document.getElementById('medicalEntryForm')?.reset();
+        const rep = document.getElementById('replicatedDrugRowsContainer');
+        if (rep) rep.innerHTML = '';
+        const boxSel = document.getElementById('boxObatSelect');
+        if (boxSel) boxSel.value = prevBox;
+        setGenderSelection('Laki-laki');
+        document.getElementById('illnessSuggestionBox')?.classList.add('hidden');
+        document.getElementById('drugSuggestionBox')?.classList.add('hidden');
+
+        refreshAllDashboardViews();
+        showToast(`Data pasien "${namaPenonton}" berhasil disimpan.`, 'success');
+        await callGasPost({ action: 'save_record', record: newRecord });
+      });
+
+      // Batch Input Handlers
+      document.getElementById('batchInputTextarea')?.addEventListener('input', handleBatchTextareaInput);
+      document.getElementById('clearBatchInputBtn')?.addEventListener('click', () => {
+        const ta = document.getElementById('batchInputTextarea');
+        if (ta) ta.value = '';
+        parsedBatchRows = [];
+        document.getElementById('batchParsedPreviewContainer')?.classList.add('hidden');
+        document.getElementById('batchDetectedBoxBadge')?.classList.add('hidden');
+        updateBatchCooldownUi();
+      });
+
+      document.getElementById('confirmBatchInputBtn')?.addEventListener('click', async () => {
+        if (parsedBatchRows.length === 0) return;
+        const wib = getWibDateParts();
+        const activePhase = getActivePoskoPhaseForCurrentContext();
+
+        const createdRecords = parsedBatchRows.map((row, idx) => ({
+          id: `ROS-${(Date.now() + idx).toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
+          timestampWib: wib.timestampFull,
+          createdAtMs: Date.now() + idx,
+          updatedAtMs: Date.now() + idx,
+          eventName: currentEventName,
+          venue: currentVenue,
+          sessionDate: currentSessionDate || wib.dateIso,
+          poskoBefore: currentPoskoBefore,
+          poskoAfter: currentPoskoAfter,
+          activePoskoPhase: activePhase,
+          boxObat: row.boxObat || 'BOX 01',
+          namaPenonton: row.namaPenonton,
+          umur: row.umur,
+          jenisKelamin: row.jenisKelamin,
+          domisili: row.domisili || '-',
+          kategoriTiket: row.kategoriTiket || 'Festival',
+          jenisPenyakit: row.jenisPenyakit,
+          mekanisme: '-',
+          ttv: { td: '', nadi: '', rr: '', spo2: '', suhu: '', gcs: '' },
+          ttvAddOn: null,
+          treatment: row.treatment,
+          namaObat: '',
+          jumlahObat: '',
+          medicationDetails: [],
+          catatan: 'Input via Batch',
+          submittedBy: currentUser,
+          submittedByName: currentStaffName || currentUser,
+          isReferred: false,
+          rujukDestination: '',
+          rujukTimestampWib: '',
+          incidentPhotos: []
+        }));
+
+        allRecords = [...createdRecords.reverse(), ...allRecords];
+        safeJsonSet(STORAGE_KEYS.RECORDS, allRecords);
+
+        const ta = document.getElementById('batchInputTextarea');
+        if (ta) ta.value = '';
+        parsedBatchRows = [];
+        document.getElementById('batchParsedPreviewContainer')?.classList.add('hidden');
+        lockAndFoldBatchInputFor30Minutes();
+        refreshAllDashboardViews();
+        showToast(`${createdRecords.length} data pasien dari Batch Input berhasil disimpan.`, 'success');
+        await callGasPost({ action: 'save_batch_records', records: createdRecords });
+      });
+
+      // -----------------------------------------------------------------------
+      // H. FILTER LOG PASIEN, SWIPE HALAMAN, RUJUKAN & EDIT/HAPUS (ROS00)
+      // -----------------------------------------------------------------------
+      document.getElementById('searchLogInput')?.addEventListener('input', () => {
+        logCurrentPage = 1;
+        renderMedicalLogs();
+      });
+      document.getElementById('filterPoskoPhaseSelect')?.addEventListener('change', () => {
+        logCurrentPage = 1;
+        renderMedicalLogs();
+      });
+      document.getElementById('filterTicketSelect')?.addEventListener('change', () => {
+        logCurrentPage = 1;
+        renderMedicalLogs();
+      });
+      document.getElementById('searchRujukLogInput')?.addEventListener('input', () => {
+        rujukCurrentPage = 1;
+        renderReferredLogs();
+      });
+
+      document.getElementById('toggleAllPhotocardsBtn')?.addEventListener('click', (e) => {
+        allPhotocardsExpanded = !allPhotocardsExpanded;
+        e.currentTarget.textContent = allPhotocardsExpanded ? 'Tutup Semua Photocard' : 'Buka Semua Photocard';
+        renderMedicalLogs();
+      });
+
+      // Touch swipe pagination untuk Log Pasien & Log Rujukan
+      const attachSwipePagination = (elId, onSwipeDelta) => {
+        const el = document.getElementById(elId);
+        if (!el) return;
+        let startX = 0;
+        let startY = 0;
+        el.addEventListener(
+          'touchstart',
+          (ev) => {
+            if (ev.touches.length === 1) {
+              startX = ev.touches[0].clientX;
+              startY = ev.touches[0].clientY;
+            }
+          },
+          { passive: true }
+        );
+        el.addEventListener(
+          'touchend',
+          (ev) => {
+            if (ev.changedTouches.length !== 1) return;
+            const dx = ev.changedTouches[0].clientX - startX;
+            const dy = ev.changedTouches[0].clientY - startY;
+            if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+              onSwipeDelta(dx < 0 ? 1 : -1);
+            }
+          },
+          { passive: true }
+        );
+      };
+
+      attachSwipePagination('logSwipeContainer', (delta) => {
+        const next = logCurrentPage + delta;
+        if (next >= 1) {
+          logCurrentPage = next;
+          renderMedicalLogs();
+        }
+      });
+      attachSwipePagination('rujukSwipeContainer', (delta) => {
+        const next = rujukCurrentPage + delta;
+        if (next >= 1) {
+          rujukCurrentPage = next;
+          renderReferredLogs();
+        }
+      });
+
+      // Delegated Click Handler Global untuk seluruh tombol dinamis
+      document.addEventListener('click', async (e) => {
+        // Pick inline illness suggestion
+        const pickIll = e.target.closest('[data-pick-illness-term]');
+        if (pickIll) {
+          const inp = document.getElementById('jenisPenyakitInput');
+          if (inp) inp.value = pickIll.dataset.pickIllnessTerm || '';
+          document.getElementById('illnessSuggestionBox')?.classList.add('hidden');
+          return;
+        }
+
+        // Pick inline drug suggestion
+        const pickDrug = e.target.closest('[data-pick-drug-name]');
+        if (pickDrug) {
+          const inp = document.getElementById('namaObatInput');
+          const picked = pickDrug.dataset.pickDrugName || '';
+          if (inp && picked) {
+            const parts = inp.value.split(',').map((s) => s.trim()).filter(Boolean);
+            if (inp.value.includes(',') && parts.length > 0) {
+              parts[parts.length - 1] = picked;
+              inp.value = [...new Set(parts)].join(', ');
+            } else {
+              inp.value = picked;
+            }
+            inp.dataset.autoSynced = '0';
+          }
+          document.getElementById('drugSuggestionBox')?.classList.add('hidden');
+          return;
+        }
+
+        // Remove replicated drug row
+        if (e.target.closest('.remove-rep-drug-btn')) {
+          e.target.closest('.replicated-drug-row')?.remove();
+          return;
+        }
+        if (e.target.closest('.remove-edit-rep-drug-btn')) {
+          e.target.closest('.edit-replicated-drug-row')?.remove();
+          return;
+        }
+
+        // Pagination buttons
+        const logPageBtn = e.target.closest('[data-log-page]');
+        if (logPageBtn && !logPageBtn.disabled) {
+          logCurrentPage = Number(logPageBtn.dataset.logPage) || 1;
+          renderMedicalLogs();
+          return;
+        }
+        const rujukPageBtn = e.target.closest('[data-rujuk-page]');
+        if (rujukPageBtn && !rujukPageBtn.disabled) {
+          rujukCurrentPage = Number(rujukPageBtn.dataset.rujukPage) || 1;
+          renderReferredLogs();
+          return;
+        }
+
+        // Toggle Photocard
+        const toggleCardBtn = e.target.closest('[data-toggle-photocard]');
+        if (toggleCardBtn) {
+          const id = toggleCardBtn.dataset.togglePhotocard;
+          if (expandedPhotocards.has(id)) expandedPhotocards.delete(id);
+          else expandedPhotocards.add(id);
+          renderMedicalLogs();
+          return;
+        }
+        const toggleRujukCardBtn = e.target.closest('[data-toggle-rujuk-photocard]');
+        if (toggleRujukCardBtn) {
+          const id = toggleRujukCardBtn.dataset.toggleRujukPhotocard;
+          if (expandedRujukPhotocards.has(id)) expandedRujukPhotocards.delete(id);
+          else expandedRujukPhotocards.add(id);
+          renderReferredLogs();
+          return;
+        }
+
+        // Toggle TTV Ke-2 Editor
+        const toggleTtv2Btn = e.target.closest('[data-toggle-ttv-addon]');
+        if (toggleTtv2Btn) {
+          const id = toggleTtv2Btn.dataset.toggleTtvAddon;
+          if (openTtvAddOnEditors.has(id)) openTtvAddOnEditors.delete(id);
+          else openTtvAddOnEditors.add(id);
+          refreshAllDashboardViews();
+          return;
+        }
+        const cancelTtv2Btn = e.target.closest('[data-cancel-ttv-addon]');
+        if (cancelTtv2Btn) {
+          openTtvAddOnEditors.delete(cancelTtv2Btn.dataset.cancelTtvAddon);
+          refreshAllDashboardViews();
+          return;
+        }
+
+        // Trigger Photo Input
+        const trigPhotoBtn = e.target.closest('[data-trigger-photo-input]');
+        if (trigPhotoBtn) {
+          document.getElementById(trigPhotoBtn.dataset.triggerPhotoInput)?.click();
+          return;
+        }
+
+        // Delete Photo
+        const delPhotoBtn = e.target.closest('[data-delete-photo-record]');
+        if (delPhotoBtn) {
+          await handleDeleteIncidentPhoto(delPhotoBtn.dataset.deletePhotoRecord, delPhotoBtn.dataset.deletePhotoId);
+          return;
+        }
+
+        // Download Photocard PNG
+        const dlCardBtn = e.target.closest('[data-download-photocard]');
+        if (dlCardBtn) {
+          await downloadPatientPhotocardPng(dlCardBtn.dataset.downloadPhotocard);
+          return;
+        }
+
+        // Lightbox Preview Foto
+        const lightboxImg = e.target.closest('[data-lightbox-url]');
+        if (lightboxImg) {
+          openPhotoLightbox(
+            lightboxImg.dataset.lightboxUrl,
+            lightboxImg.dataset.lightboxFallback,
+            lightboxImg.dataset.lightboxDrive,
+            lightboxImg.dataset.lightboxTitle
+          );
+          return;
+        }
+
+        // Open Rujuk RS Modal
+        const rujukBtn = e.target.closest('[data-open-rujuk]');
+        if (rujukBtn) {
+          const recId = rujukBtn.dataset.openRujuk;
+          const rec = allRecords.find((r) => r.id === recId);
+          if (!rec) return;
+          pendingRujukRecordId = recId;
+          const desc = document.getElementById('rujukModalPatientDesc');
+          if (desc) desc.textContent = `Pasien: ${rec.namaPenonton} (${rec.umur} Thn) • ${rec.jenisPenyakit}`;
+          document.getElementById('rujukDestinationInput').value = '';
+          document.getElementById('rujukPasswordInput').value = '';
+          document.getElementById('rujukPasswordError')?.classList.add('hidden');
+          const m = document.getElementById('confirmRujukModal');
+          m?.classList.remove('hidden');
+          m?.classList.add('flex');
+          return;
+        }
+
+        // Open Edit Record Modal (ROS00)
+        const editBtn = e.target.closest('[data-edit-record]');
+        if (editBtn) {
+          openEditRecordModal(editBtn.dataset.editRecord);
+          return;
+        }
+
+        // Open Delete Record Modal (ROS00)
+        const delRecBtn = e.target.closest('[data-delete-record]');
+        if (delRecBtn) {
+          const recId = delRecBtn.dataset.deleteRecord;
+          const rec = allRecords.find((r) => r.id === recId);
+          if (!rec) return;
+          pendingDeleteRecordId = recId;
+          const txt = document.getElementById('confirmDeleteText');
+          if (txt) txt.textContent = `Yakin ingin menghapus permanen data pasien "${rec.namaPenonton}" (${rec.id})?`;
+          const m = document.getElementById('confirmDeleteModal');
+          m?.classList.remove('hidden');
+          m?.classList.add('flex');
+          return;
+        }
+
+        // Switch Posko Modal (ROS00)
+        const switchPoskoBtn = e.target.closest('[data-switch-posko-idx]');
+        if (switchPoskoBtn) {
+          const idx = Number(switchPoskoBtn.dataset.switchPoskoIdx);
+          const item = getNormalizedActivatedEvents()[idx];
+          if (!item) return;
+          pendingSwitchPoskoIdx = idx;
+          const nextPhase = item.activePoskoPhase === 'after' ? 'POSKO BEFORE ON' : 'POSKO AFTER ON';
+          const desc = document.getElementById('switchPoskoModalDesc');
+          if (desc) desc.textContent = `Alihkan "${item.eventName}" (${item.venue}) ke ${nextPhase}?`;
+          document.getElementById('switchPoskoPasswordInput').value = '';
+          document.getElementById('switchPoskoPasswordError')?.classList.add('hidden');
+          const m = document.getElementById('confirmSwitchPoskoModal');
+          m?.classList.remove('hidden');
+          m?.classList.add('flex');
+          return;
+        }
+
+        // Deactivate Event Modal (ROS00)
+        const deactBtn = e.target.closest('[data-deactivate-idx]');
+        if (deactBtn) {
+          const idx = Number(deactBtn.dataset.deactivateIdx);
+          const item = getNormalizedActivatedEvents()[idx];
+          if (!item) return;
+          pendingDeactivateEventIdx = idx;
+          const desc = document.getElementById('deactivateEventModalDesc');
+          if (desc) desc.textContent = `Nonaktifkan event "${item.eventName}" di venue "${item.venue}"?`;
+          document.getElementById('deactivateEventPasswordInput').value = '';
+          document.getElementById('deactivateEventPasswordError')?.classList.add('hidden');
+          const m = document.getElementById('confirmDeactivateEventModal');
+          m?.classList.remove('hidden');
+          m?.classList.add('flex');
+          return;
+        }
+
+        // Kick Device Modal (ROS00)
+        const kickBtn = e.target.closest('[data-kick-username]');
+        if (kickBtn) {
+          const uname = kickBtn.dataset.kickUsername;
+          if (!uname) return;
+          pendingKickUsername = uname;
+          const desc = document.getElementById('kickDeviceModalDesc');
+          if (desc) desc.textContent = `Matikan sesi perangkat aktif untuk petugas ${uname}?`;
+          document.getElementById('kickDevicePasswordInput').value = '';
+          document.getElementById('kickDevicePasswordError')?.classList.add('hidden');
+          const m = document.getElementById('confirmKickDeviceModal');
+          m?.classList.remove('hidden');
+          m?.classList.add('flex');
+          return;
+        }
+
+        // Delete Custom ICD-10 (ROS00)
+        const delIcdBtn = e.target.closest('[data-delete-custom-icd]');
+        if (delIcdBtn) {
+          const code = String(delIcdBtn.dataset.deleteCustomIcd || '').toUpperCase();
+          customIcdDirectory = customIcdDirectory.filter((i) => String(i.code || '').toUpperCase() !== code);
+          safeJsonSet(STORAGE_KEYS.CUSTOM_ICD_LIST, customIcdDirectory);
+          const idx = WRITING_GUIDE_DATA.PENYAKIT.findIndex(
+            (p) => p.isCustomRos00 && String(p.code || '').toUpperCase() === code
+          );
+          if (idx >= 0) WRITING_GUIDE_DATA.PENYAKIT.splice(idx, 1);
+          populateConcertMedicalDatalists();
+          renderRos00CustomIcdList();
+          renderWritingGuideModalLists();
+          showToast(`Kode ICD-10 ${code} dihapus.`, 'info');
+          await callGasPost({ action: 'delete_custom_icd', code });
+        }
+      });
+
+      // Lightbox Close
+      document.getElementById('closePhotoLightboxBtn')?.addEventListener('click', () => {
+        const m = document.getElementById('photoLightboxModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      });
+      document.getElementById('photoLightboxModal')?.addEventListener('click', (e) => {
+        if (e.target === e.currentTarget) {
+          e.currentTarget.classList.add('hidden');
+          e.currentTarget.classList.remove('flex');
+        }
+      });
+
+      // Confirm Rujuk Form Submit
+      document.getElementById('cancelRujukModalBtn')?.addEventListener('click', () => {
+        const m = document.getElementById('confirmRujukModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      });
+      document.getElementById('rujukPatientConfirmForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const dest = String(document.getElementById('rujukDestinationInput')?.value || '').trim();
+        const pwd = String(document.getElementById('rujukPasswordInput')?.value || '').trim();
+        if (!isPasswordValidForUser(currentUser, pwd)) {
+          document.getElementById('rujukPasswordError')?.classList.remove('hidden');
+          return;
+        }
+        const rec = allRecords.find((r) => r.id === pendingRujukRecordId);
+        if (rec && dest) {
+          rec.isReferred = true;
+          rec.rujukDestination = dest;
+          rec.rujukTimestampWib = getWibDateParts().timestampFull;
+          rec.updatedAtMs = Date.now();
+          safeJsonSet(STORAGE_KEYS.RECORDS, allRecords);
+          refreshAllDashboardViews();
+          showToast(`Pasien "${rec.namaPenonton}" ditandai DIRUJUK ke ${dest}.`, 'warning');
+          await callGasPost({ action: 'update_record', record: rec });
+        }
+        const m = document.getElementById('confirmRujukModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      });
+
+      // Edit Record Modal Handlers
+      document.getElementById('addEditDrugReplicaBtn')?.addEventListener('click', () => {
+        document
+          .getElementById('editReplicatedDrugRowsContainer')
+          ?.insertAdjacentHTML('beforeend', createDrugReplicaRowHtml('', '', true));
+      });
+      const closeEditModal = () => {
+        const m = document.getElementById('editRecordModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      };
+      document.getElementById('closeEditModalBtn')?.addEventListener('click', closeEditModal);
+      document.getElementById('cancelEditModalBtn')?.addEventListener('click', closeEditModal);
+
+      document.getElementById('editRecordForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const rec = allRecords.find((r) => r.id === editingRecordId);
+        if (!rec) return;
+
+        rec.poskoBefore = String(document.getElementById('editPoskoBefore')?.value || '').trim();
+        rec.poskoAfter = String(document.getElementById('editPoskoAfter')?.value || '').trim();
+        rec.boxObat = String(document.getElementById('editBoxObat')?.value || 'BOX 01').trim();
+        rec.namaPenonton = String(document.getElementById('editNamaPenonton')?.value || '').trim();
+        rec.umur = String(document.getElementById('editUmur')?.value || '').trim();
+        rec.jenisKelamin = document.getElementById('editJenisKelamin')?.value || 'Laki-laki';
+        rec.domisili = String(document.getElementById('editDomisili')?.value || '-').trim();
+        rec.kategoriTiket = String(document.getElementById('editKategoriTiket')?.value || '').trim();
+        rec.jenisPenyakit = String(document.getElementById('editJenisPenyakit')?.value || '').trim();
+        rec.mekanisme = String(document.getElementById('editMekanisme')?.value || '-').trim();
+        rec.ttv = {
+          td: String(document.getElementById('editTd')?.value || '').trim(),
+          nadi: String(document.getElementById('editNadi')?.value || '').trim(),
+          rr: String(document.getElementById('editRr')?.value || '').trim(),
+          spo2: String(document.getElementById('editSpo2')?.value || '').trim(),
+          suhu: String(document.getElementById('editSuhu')?.value || '').trim(),
+          gcs: String(document.getElementById('editGcs')?.value || '').trim()
+        };
+        rec.treatment = String(document.getElementById('editTreatment')?.value || '').trim();
+        rec.catatan = String(document.getElementById('editCatatan')?.value || '-').trim();
+
+        const medData = collectMedicationDetailsFromForm(true);
+        rec.namaObat = medData.namaObat;
+        rec.jumlahObat = medData.jumlahObat;
+        rec.medicationDetails = medData.medicationDetails;
+
+        const isRef = document.getElementById('editIsReferred')?.value === 'true';
+        rec.isReferred = isRef;
+        rec.rujukDestination = isRef ? String(document.getElementById('editRujukDestination')?.value || '').trim() : '';
+        if (isRef && !rec.rujukTimestampWib) {
+          rec.rujukTimestampWib = getWibDateParts().timestampFull;
+        }
+        rec.updatedAtMs = Date.now();
+
+        safeJsonSet(STORAGE_KEYS.RECORDS, allRecords);
+        closeEditModal();
+        refreshAllDashboardViews();
+        showToast(`Data pasien "${rec.namaPenonton}" berhasil diperbarui.`, 'success');
+        await callGasPost({ action: 'update_record', record: rec });
+      });
+
+      // Confirm Delete Record
+      document.getElementById('cancelDeleteBtn')?.addEventListener('click', () => {
+        const m = document.getElementById('confirmDeleteModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      });
+      document.getElementById('confirmDeleteBtn')?.addEventListener('click', async () => {
+        if (pendingDeleteRecordId) {
+          const targetId = pendingDeleteRecordId;
+          allRecords = allRecords.filter((r) => r.id !== targetId);
+          safeJsonSet(STORAGE_KEYS.RECORDS, allRecords);
+          refreshAllDashboardViews();
+          showToast('Data pasien berhasil dihapus permanen.', 'info');
+          await callGasPost({ action: 'delete_record', recordId: targetId });
+        }
+        const m = document.getElementById('confirmDeleteModal');
+        m?.classList.add('hidden');
+        m?.classList.remove('flex');
+      });
+
+      // Privacy Shield Dismiss
+      document.getElementById('dismissShieldBtn')?.addEventListener('click', () => {
+        document.body.classList.remove('privacy-blur-active');
+        const shield = document.getElementById('screenshotShieldOverlay');
+        shield?.classList.add('hidden');
+        shield?.classList.remove('flex');
       });
 
       // Delegated Change untuk Upload Foto Photocard
