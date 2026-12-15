@@ -3900,7 +3900,7 @@
     // 11. FORM INPUT HELPERS (BOX OBAT, MULTI-OBAT, AUTO-SUGGESTION & BATCH)
     // =========================================================================
     function populateBoxObatOptions() {
-      const optionsHtml = Array.from({ length: 20 }, (_, i) => {
+      const optionsHtml = Array.from({ length: 35 }, (_, i) => {
         const label = `BOX ${String(i + 1).padStart(2, '0')}`;
         return `<option value="${label}">${label}</option>`;
       }).join('');
