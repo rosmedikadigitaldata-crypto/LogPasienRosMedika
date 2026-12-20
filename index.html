@@ -1801,9 +1801,38 @@
 
                 <div>
                   <label for="boxObatSelect" class="mb-1 block text-[11px] font-extrabold uppercase tracking-wider text-white/80">
-                    Kotak Obat Digunakan *
+                    Kotak Obat Digunakan (Box 1–35 Sekali Pilih) *
                   </label>
-                  <select id="boxObatSelect" class="ros-input w-full px-3.5 py-2.5 text-xs sm:text-sm font-bold" required></select>
+                  <div class="flex flex-col sm:flex-row gap-2">
+                    <!-- Pilihan Utama BOX 01 - BOX 35 (Akan terkunci setelah dipilih / submit pertama) -->
+                    <select id="boxObatSelect" class="ros-input w-full sm:w-44 shrink-0 px-3.5 py-2.5 text-xs sm:text-sm font-bold" required></select>
+
+                    <!-- Add-On Kotak Khusus di Samping Pemilihan Box 1-35 (Bersifat Add-On / Tidak Terkunci) -->
+                    <div class="flex flex-1 items-center gap-1.5 min-w-0">
+                      <select id="boxObatAddonSelect" class="ros-input w-full px-3 py-2.5 text-xs font-bold">
+                        <option value="">+ Add-On Box Khusus...</option>
+                        <option value="Box Injeksi">Box Injeksi</option>
+                        <option value="Box Fisio">Box Fisio</option>
+                        <option value="Trolley Emergency">Trolley Emergency</option>
+                        <option value="Mobile Buffer">Mobile Buffer</option>
+                        <option value="Box GV">Box GV</option>
+                        <option value="Box Inhalasi">Box Inhalasi</option>
+                      </select>
+                      <button
+                        type="button"
+                        id="addBoxAddonBtn"
+                        class="btn-ros-warm h-[42px] px-3 text-[11px] font-black uppercase shrink-0"
+                        title="Tambahkan Add-On Box"
+                      >
+                        + Add
+                      </button>
+                    </div>
+                  </div>
+                  <!-- Daftar Add-On Terpilih & Indikator Kunci Box Utama -->
+                  <div id="selectedBoxAddonsContainer" class="mt-1.5 flex flex-wrap items-center gap-1.5"></div>
+                  <span id="boxObatLockIndicator" class="hidden mt-1 block text-[10px] font-extrabold text-amber-300">
+                    🔒 Box Obat utama sudah dikunci (sekali pilih). Add-On Box Khusus tetap bisa ditambah/ubah.
+                  </span>
                 </div>
               </div>
             </div>
@@ -2740,7 +2769,7 @@
     };
 
     const ROSMEDIKA_CARD_STOCK = [
-    'Paracetamol 500mg',
+      'Paracetamol 500mg',
   'Asam Mefenamat 500 mg',
   'Natrium Diclofenac 50 mg',
   'Ketorolac 10mg',
@@ -2815,7 +2844,7 @@
     ];
 
     const ROSMEDIKA_DRUG_ALIASES = [
-  { drug: 'Antasida Doen', patterns: ['antasida', 'antacid'] },
+      { drug: 'Antasida Doen', patterns: ['antasida', 'antacid'] },
   { drug: 'Omeprazole 20mg', patterns: ['omz', 'omeprazole'] },
   { drug: 'Ondancentron 4 mg', patterns: ['ondan', 'ondansetron', 'ondancentron'] },
   { drug: 'Paracetamol 500mg', patterns: ['paracetamol', 'pct', 'sanmol', 'panadol'] },
@@ -3946,18 +3975,6 @@
     // =========================================================================
     // 11. FORM INPUT HELPERS (BOX OBAT, MULTI-OBAT, AUTO-SUGGESTION & BATCH)
     // =========================================================================
-    function populateBoxObatOptions() {
-      const optionsHtml = Array.from({ length: 35 }, (_, i) => {
-        const label = `BOX ${String(i + 1).padStart(2, '0')}`;
-        return `<option value="${label}">${label}</option>`;
-      }).join('');
-
-      const mainSelect = document.getElementById('boxObatSelect');
-      if (mainSelect) mainSelect.innerHTML = optionsHtml;
-      const editSelect = document.getElementById('editBoxObat');
-      if (editSelect) editSelect.innerHTML = optionsHtml;
-    }
-
     function createReplicatedDrugRowElement(drugName = '', qty = '') {
       const row = document.createElement('div');
       row.className = 'replicated-drug-row grid grid-cols-12 gap-2.5 items-center';
@@ -7295,6 +7312,131 @@
     } else {
       initApp();
     }
+    const BOX_LOCK_STORAGE_KEY = 'ros_locked_box_obat_v4';
+    const BOX_ADDONS_OPTIONS = [
+      'Box Injeksi',
+      'Box Fisio',
+      'Trolley Emergency',
+      'Mobile Buffer',
+      'Box GV',
+      'Box Inhalasi'
+    ];
+    let selectedBoxAddons = [];
+
+    function populateBoxObatOptions() {
+      const optionsHtml = Array.from({ length: 35 }, (_, i) => {
+        const label = `BOX ${String(i + 1).padStart(2, '0')}`;
+        return `<option value="${label}">${label}</option>`;
+      }).join('');
+
+      const mainSelect = document.getElementById('boxObatSelect');
+      if (mainSelect) mainSelect.innerHTML = optionsHtml;
+
+      const editOptionsHtml =
+        optionsHtml +
+        BOX_ADDONS_OPTIONS.map((item) => `<option value="${item}">${item}</option>`).join('');
+
+      const editSelect = document.getElementById('editBoxObat');
+      if (editSelect) editSelect.innerHTML = editOptionsHtml;
+
+      applyLockedBoxObatState();
+    }
+
+    function getCombinedBoxObatLabel() {
+      const baseBox = document.getElementById('boxObatSelect')?.value || 'BOX 01';
+      if (selectedBoxAddons.length === 0) return baseBox;
+      return `${baseBox} + ${selectedBoxAddons.join(' + ')}`;
+    }
+
+    function renderSelectedBoxAddons() {
+      const container = document.getElementById('selectedBoxAddonsContainer');
+      if (!container) return;
+
+      // Add-on bersifat bebas (tidak ikut terkunci), tombol hapus selalu aktif
+      container.innerHTML = selectedBoxAddons
+        .map(
+          (addon, idx) => `
+          <span class="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-amber-500/25 px-2.5 py-0.5 text-[10px] font-black text-white">
+            ${escapeHtml(addon)}
+            <button type="button" data-remove-box-addon="${idx}" class="ml-0.5 font-mono-digital text-rose-200 hover:text-white cursor-pointer" title="Hapus Add-On">&times;</button>
+          </span>
+        `
+        )
+        .join('');
+    }
+
+    function lockBoxObatSelectionOnce() {
+      const boxSel = document.getElementById('boxObatSelect');
+      const indicator = document.getElementById('boxObatLockIndicator');
+      const chosenBox = boxSel?.value || 'BOX 01';
+
+      // Hanya kunci Box Obat utama (BOX 01 - BOX 35)
+      localStorage.setItem(BOX_LOCK_STORAGE_KEY, chosenBox);
+
+      if (boxSel) boxSel.disabled = true;
+      if (indicator) indicator.classList.remove('hidden');
+      renderSelectedBoxAddons();
+    }
+
+    function applyLockedBoxObatState() {
+      const savedBaseBox = localStorage.getItem(BOX_LOCK_STORAGE_KEY);
+      if (!savedBaseBox) return;
+
+      const boxSel = document.getElementById('boxObatSelect');
+      const indicator = document.getElementById('boxObatLockIndicator');
+
+      if (boxSel) {
+        boxSel.value = savedBaseBox;
+        boxSel.disabled = true;
+      }
+      if (indicator) indicator.classList.remove('hidden');
+      renderSelectedBoxAddons();
+    }
+
+    function resetBoxObatLockOnEndSession() {
+      localStorage.removeItem(BOX_LOCK_STORAGE_KEY);
+      selectedBoxAddons = [];
+      const boxSel = document.getElementById('boxObatSelect');
+      const indicator = document.getElementById('boxObatLockIndicator');
+
+      if (boxSel) boxSel.disabled = false;
+      if (indicator) indicator.classList.add('hidden');
+      renderSelectedBoxAddons();
+    }
+
+    // Event Listener: Tambah Add-On Box Khusus (Selalu Aktif / Tidak Pernah Terkunci)
+    document.getElementById('addBoxAddonBtn')?.addEventListener('click', () => {
+      const addonSel = document.getElementById('boxObatAddonSelect');
+      const val = String(addonSel?.value || '').trim();
+      if (!val) return;
+      if (!selectedBoxAddons.includes(val)) {
+        selectedBoxAddons.push(val);
+        renderSelectedBoxAddons();
+      }
+      if (addonSel) addonSel.value = '';
+    });
+
+    // Event Listener: Hapus Add-On Box Khusus (Selalu Aktif / Tidak Pernah Terkunci)
+    document.addEventListener('click', (e) => {
+      const remAddonBtn = e.target.closest('[data-remove-box-addon]');
+      if (!remAddonBtn) return;
+      const idx = Number(remAddonBtn.getAttribute('data-remove-box-addon'));
+      if (!Number.isNaN(idx) && idx >= 0 && idx < selectedBoxAddons.length) {
+        selectedBoxAddons.splice(idx, 1);
+        renderSelectedBoxAddons();
+      }
+    });
+
+    // Saat form di-submit pertama kali, kunci Box Obat utama (BOX 01 - BOX 35)
+    document.getElementById('medicalEntryForm')?.addEventListener('submit', () => {
+      const boxObat = getCombinedBoxObatLabel();
+      lockBoxObatSelectionOnce();
+    });
+
+    // Saat End Session, buka kembali kunci Box Obat utama
+    document.getElementById('confirmEndSessionBtn')?.addEventListener('click', () => {
+      resetBoxObatLockOnEndSession();
+    });
   </script>
 </body>
 </html>
