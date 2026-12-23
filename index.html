@@ -5912,12 +5912,22 @@
       ctx.font = '900 32px Inter, sans-serif';
       ctx.fillText('LOG PASIEN', 206, 82);
 
+      const sortedByTime = [...records].sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+      const firstRec = sortedByTime[0];
+      const lastRec = sortedByTime[sortedByTime.length - 1];
+      const firstSessionDate = firstRec?.createdAtMs
+        ? getWibDateParts(new Date(firstRec.createdAtMs)).dateShort
+        : (firstRec?.timestampWib ? firstRec.timestampWib.split(' ')[0] : wib.dateShort);
+      const lastPatientTimestamp = lastRec?.createdAtMs
+        ? `${getWibDateParts(new Date(lastRec.createdAtMs)).dateShort} • ${getWibDateParts(new Date(lastRec.createdAtMs)).timeFull}`
+        : (lastRec?.timestampWib || `${wib.dateShort} • ${wib.timeFull}`);
+
       ctx.fillStyle = '#CBD5E1';
       ctx.font = '600 14px Inter, sans-serif';
       ctx.fillText(
         truncateCanvasText(
           ctx,
-          `Event: ${evLabel}  |  Venue: ${venLabel}  |  Tanggal Sesi: ${wib.dateShort}  |  Total Ditangani: ${records.length} Penonton`,
+          `Event: ${evLabel}  |  Venue: ${venLabel}  |  Tanggal Sesi: ${firstSessionDate}  |  Total Ditangani: ${records.length} Penonton`,
           920
         ),
         206,
@@ -6073,7 +6083,7 @@
 
       ctx.fillStyle = '#38BDF8';
       ctx.font = '700 13px JetBrains Mono, monospace';
-      ctx.fillText(`${wib.dateShort} • ${wib.timeFull}`, donutCx, chartY + 304);
+      ctx.fillText(lastPatientTimestamp, donutCx, chartY + 304);
       ctx.textAlign = 'left';
 
       // Kartu 2: ANALITIK KATEGORI TIKET (%) — Vertical Bar Chart
