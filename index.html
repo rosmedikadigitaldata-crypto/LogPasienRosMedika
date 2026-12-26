@@ -3733,10 +3733,11 @@
       async function postToGas(payload, timeoutMs = 20000) {
         if (!isGasBackendConfigured()) return { ok: false, skipped: true };
         const serialized = JSON.stringify(payload);
+        const url = GAS_WEBAPP_URL.trim();
+
+        // Gunakan safeFetch agar otomatis di-retry dan masuk antrean offline bila gagal/offline
         try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), timeoutMs);
-          const res = await fetch(GAS_WEBAPP_URL.trim(), {
+          const res = await window.safeFetch(url, {
             method: 'POST',
             mode: 'cors',
             credentials: 'omit',
@@ -3744,17 +3745,25 @@
             cache: 'no-store',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: serialized,
-            signal: controller.signal
+            timeoutMs,
+            retries: 2,
+            queueOnOffline: true
           });
-          clearTimeout(timer);
-          const parsed = parseGasJsonText(await res.text());
-          if (parsed) return parsed;
-          if (res.ok) return { ok: true, opaque: false };
+
+          if (res && res.status === 202) {
+            return { ok: false, offline: true, queued: true };
+          }
+          if (res && res.ok) {
+            const parsed = parseGasJsonText(await res.text());
+            if (parsed) return parsed;
+            return { ok: true, opaque: false };
+          }
         } catch {
           // Fallback no-cors bila browser menolak membaca response redirect GAS
         }
+
         try {
-          await fetch(GAS_WEBAPP_URL.trim(), {
+          await fetch(url, {
             method: 'POST',
             mode: 'no-cors',
             credentials: 'omit',
@@ -3765,8 +3774,36 @@
           });
           return { ok: true, opaque: true };
         } catch (err) {
-          return { ok: false, error: err && err.message ? err.message : 'Gagal mengirim ke server' };
+          // Pastikan data tetap aman di antrean offline untuk disinkronkan ulang nanti
+          try {
+            const qKey = 'ros_offline_post_queue_v1';
+            const q = JSON.parse(localStorage.getItem(qKey) || '[]');
+            q.push({
+              id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              url,
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: serialized,
+              createdAt: Date.now()
+            });
+            localStorage.setItem(qKey, JSON.stringify(q.slice(-100)));
+          } catch {}
+          return { ok: false, queued: true, error: err && err.message ? err.message : 'Gagal mengirim ke server' };
         }
+      }
+
+      function mergeRecordsById(serverRecords, localRecords) {
+        const map = new Map();
+        (Array.isArray(serverRecords) ? serverRecords : []).forEach((r) => {
+          if (r && r.id) map.set(r.id, r);
+        });
+        // Pertahankan record lokal yang belum tercatat di server (mis. baru diinput / masih di antrean offline)
+        (Array.isArray(localRecords) ? localRecords : []).forEach((r) => {
+          if (r && r.id && !map.has(r.id)) {
+            map.set(r.id, r);
+          }
+        });
+        return [...map.values()];
       }
 
       function syncStaffActivePoskoFromConfig() {
@@ -3785,11 +3822,18 @@
         let syncedFromGas = false;
 
         try {
+          // Kirim dulu antrean POST offline yang tertunda sebelum menarik state terbaru dari GAS
+          if (hasGasUrl && typeof window.rosFlushOfflineQueue === 'function') {
+            await window.rosFlushOfflineQueue();
+          }
+
           if (hasGasUrl) {
             const data = await fetchGasGetJson({ action: 'get_state' }, 15000);
             const statePayload = (data && data.ok && data.state) ? data.state : (data && Array.isArray(data.records) ? data : null);
             if (statePayload) {
-              if (Array.isArray(statePayload.records)) medicalRecords = statePayload.records;
+              if (Array.isArray(statePayload.records)) {
+                medicalRecords = mergeRecordsById(statePayload.records, medicalRecords);
+              }
               if (Array.isArray(statePayload.activatedConfigs)) activatedEventConfigs = statePayload.activatedConfigs;
               if (Array.isArray(statePayload.staffSessions)) activeStaffSessions = statePayload.staffSessions;
               if (Array.isArray(statePayload.customIcdEntries)) customIcdEntries = statePayload.customIcdEntries;
