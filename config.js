@@ -3,10 +3,12 @@
  * ROS LOG PASIEN - STATIC CONFIGURATION (config.js)
  * =============================================================================
  * Konfigurasi statis terpusat untuk deployment ke repositori GitHub /
- * GitHub Pages tanpa mengubah file frontend `index (6).html`.
+ * GitHub Pages tanpa mengubah file frontend `index (8).html`.
  *
- * Semua nilai disalin persis dari data yang sudah ada di `index (6).html`
- * dan dibekukan (deep freeze) agar bersifat immutable / read-only saat runtime.
+ * Semua nilai disalin persis dari data yang sudah ada di `index (8).html`,
+ * dengan mode tarik data eksisting dari folder Google Drive sumber
+ * `1S-thSZTk6Pk8DEMNgXERA01nG1kH7_vo` (file sumber tetap utuh/read-only)
+ * serta mendukung penambahan & pembaruan data baru (append-only DB).
  *
  * Kompatibilitas:
  *   - Browser (Global): window.ROS_CONFIG
@@ -14,7 +16,7 @@
  *
  * Catatan Keamanan Repositori Publik:
  *   Password supervisor di bawah mencerminkan nilai yang saat ini ada pada
- *   frontend `index (6).html`. Jika repositori GitHub bersifat publik, disarankan
+ *   frontend `index (8).html`. Jika repositori GitHub bersifat publik, disarankan
  *   melakukan rotasi password secara berkala di lingkungan produksi.
  * =============================================================================
  */
@@ -56,16 +58,24 @@
       LOCALE: 'id-ID',
       TIMEZONE: 'Asia/Jakarta',
       DEPLOYMENT_MODE: 'STATIC_GITHUB_PAGES',
-      FRONTEND_ENTRY: 'index (6).html',
+      FRONTEND_ENTRY: 'index (8).html',
+      READ_ONLY_MODE: false,
+      DATA_SYNC_POLICY: 'PULL_EXISTING_AND_APPEND_ONLY',
+      SOURCE_FILES_READ_ONLY: true,
       SERVICE_WORKER_URL: './sw.js'
     },
 
     // -------------------------------------------------------------------------
-    // 2. Endpoint Backend Google Apps Script & Integrasi Farmasi
+    // 2. Endpoint Backend Google Apps Script & Sumber Folder Drive
     // -------------------------------------------------------------------------
     ENDPOINTS: {
-      GAS_WEBAPP_URL: 'https://script.google.com/macros/s/AKfycbz-t1g4B-L7n0tJ3h9X9N61J_k3R862Z4z6P4v2D9r2Z9i1Q4u0E8l6F2w7C/exec',
-      GET_ACTIONS: ['get_state', 'ping', 'health', 'get_reference_data', 'get_pharmacy_logs'],
+      GAS_WEBAPP_URL: 'https://script.google.com/macros/s/AKfycbwyOx7xDUxuYjD-_J8iwtsSEncQyQ-g2JRytAEuTmn_xNI7RqDQ44U2Zm9syS4fZQel7g/exec',
+      SOURCE_DRIVE_FOLDER_ID: '1S-thSZTk6Pk8DEMNgXERA01nG1kH7_vo',
+      SOURCE_DRIVE_FOLDER_URL: 'https://drive.google.com/drive/folders/1S-thSZTk6Pk8DEMNgXERA01nG1kH7_vo?usp=drive_link',
+      READ_ONLY_MODE: false,
+      SOURCE_FILES_READ_ONLY: true,
+      DATA_SYNC_POLICY: 'PULL_EXISTING_AND_APPEND_ONLY',
+      GET_ACTIONS: ['get_state', 'list_files', 'ping', 'health', 'get_reference_data', 'get_pharmacy_logs'],
       POST_ACTIONS: [
         'staff_login',
         'staff_logout',
@@ -129,7 +139,7 @@
     // -------------------------------------------------------------------------
     AUTH: {
       SUPERVISOR_USERNAME: 'ROS00',
-      SUPERVISOR_PASSWORDS: ['ROS00', 'ROS00@2026', 'ROSADMIN2026', 'ADMINROS'],
+      SUPERVISOR_PASSWORDS: ['majubersama08', 'ROS00@2026', 'ROSADMIN2026', 'ADMINROS'],
       STAFF_USERNAMES: Array.from({ length: 40 }, function (_, i) {
         return 'ROS' + String(i + 1).padStart(2, '0');
       }),
