@@ -5,10 +5,10 @@
  * Konfigurasi statis terpusat untuk deployment ke repositori GitHub /
  * GitHub Pages tanpa mengubah file frontend `index (8).html`.
  *
- * Semua nilai disalin persis dari data yang sudah ada di `index (8).html`,
- * dengan mode tarik data eksisting dari folder Google Drive sumber
- * `1S-thSZTk6Pk8DEMNgXERA01nG1kH7_vo` (file sumber tetap utuh/read-only)
- * serta mendukung penambahan & pembaruan data baru (append-only DB).
+ * Mode aktif: FULL READ-WRITE & TWO-WAY SYNC dengan folder Google Drive sumber
+ * `1S-thSZTk6Pk8DEMNgXERA01nG1kH7_vo` — mendukung tarik data eksisting,
+ * tambah data pasien baru, edit data, hapus data, serta aktivasi/pengalihan/
+ * penonaktifan event secara penuh.
  *
  * Kompatibilitas:
  *   - Browser (Global): window.ROS_CONFIG
@@ -54,14 +54,18 @@
     // -------------------------------------------------------------------------
     APP_META: {
       NAME: 'Log Pasien - ROS',
-      VERSION: '3.0.0',
+      VERSION: '3.1.0',
       LOCALE: 'id-ID',
       TIMEZONE: 'Asia/Jakarta',
       DEPLOYMENT_MODE: 'STATIC_GITHUB_PAGES',
       FRONTEND_ENTRY: 'index (8).html',
       READ_ONLY_MODE: false,
-      DATA_SYNC_POLICY: 'PULL_EXISTING_AND_APPEND_ONLY',
-      SOURCE_FILES_READ_ONLY: true,
+      DATA_SYNC_POLICY: 'FULL_READ_WRITE_SYNC',
+      SOURCE_FILES_READ_ONLY: false,
+      ALLOW_ADD_RECORDS: true,
+      ALLOW_EDIT_RECORDS: true,
+      ALLOW_DELETE_RECORDS: true,
+      ALLOW_ACTIVATE_EVENTS: true,
       SERVICE_WORKER_URL: './sw.js'
     },
 
@@ -73,8 +77,13 @@
       SOURCE_DRIVE_FOLDER_ID: '1S-thSZTk6Pk8DEMNgXERA01nG1kH7_vo',
       SOURCE_DRIVE_FOLDER_URL: 'https://drive.google.com/drive/folders/1S-thSZTk6Pk8DEMNgXERA01nG1kH7_vo?usp=drive_link',
       READ_ONLY_MODE: false,
-      SOURCE_FILES_READ_ONLY: true,
-      DATA_SYNC_POLICY: 'PULL_EXISTING_AND_APPEND_ONLY',
+      SOURCE_FILES_READ_ONLY: false,
+      WRITE_BACK_TO_SOURCE_DRIVE: true,
+      ALLOW_ADD_RECORDS: true,
+      ALLOW_EDIT_RECORDS: true,
+      ALLOW_DELETE_RECORDS: true,
+      ALLOW_ACTIVATE_EVENTS: true,
+      DATA_SYNC_POLICY: 'FULL_READ_WRITE_SYNC',
       GET_ACTIONS: ['get_state', 'list_files', 'ping', 'health', 'get_reference_data', 'get_pharmacy_logs'],
       POST_ACTIONS: [
         'staff_login',
@@ -90,7 +99,8 @@
         'update_patient_record',
         'batch_add_patient_records',
         'delete_patient_record',
-        'heartbeat'
+        'heartbeat',
+        'sync_all_to_drive'
       ]
     },
 
