@@ -3729,103 +3729,397 @@
       // =========================================================================
       // 4. STORAGE LOKAL & SINKRONISASI GOOGLE APPS SCRIPT
       // =========================================================================
-      function loadLocalState() {
-        try {
-          const rec = JSON.parse(localStorage.getItem(STORAGE_KEYS.RECORDS) || '[]');
-          medicalRecords = Array.isArray(rec) ? rec : [];
-        } catch { medicalRecords = []; }
-        try {
-          const ev = JSON.parse(localStorage.getItem(STORAGE_KEYS.ACTIVATED_EVENTS) || '[]');
-          activatedEventConfigs = Array.isArray(ev) ? ev : [];
-        } catch { activatedEventConfigs = []; }
-        try {
-          const ss = JSON.parse(localStorage.getItem(STORAGE_KEYS.ACTIVE_SESSIONS) || '[]');
-          activeStaffSessions = Array.isArray(ss) ? ss : [];
-        } catch { activeStaffSessions = []; }
-        try {
-          const icd = JSON.parse(localStorage.getItem(STORAGE_KEYS.CUSTOM_ICD) || '[]');
-          customIcdEntries = Array.isArray(icd) ? icd : [];
-        } catch { customIcdEntries = []; }
-        try {
-          const auth = JSON.parse(sessionStorage.getItem(STORAGE_KEYS.CURRENT_AUTH) || 'null');
-          currentAuthSession = auth && auth.username ? auth : null;
-        } catch { currentAuthSession = null; }
+    // =========================================================================
+    // 6. LOCAL STORAGE & SAFE GAS BACKEND SYNC (CORS + JSONP + CACHE SAFE)
+    // =========================================================================
+    const GAS_REQUEST_TIMEOUT_MS = 15000;
+    let hasHydratedLocalState = false;
+    let gasSyncInFlight = null;
+
+    function safeStorageSet(storage, key, value) {
+      try {
+        storage.setItem(key, value);
+        return true;
+      } catch (err) {
+        console.warn(`Gagal menyimpan cache (${key}):`, err);
+        return false;
+      }
+    }
+
+    function stripHeavyPhotosForCache(records) {
+      if (!Array.isArray(records)) return [];
+      return records.map((rec) => {
+        if (!rec || typeof rec !== 'object') return rec;
+        const copy = { ...rec };
+        ['photoDataUrl', 'photo', 'photoUrl'].forEach((field) => {
+          if (typeof copy[field] === 'string' && copy[field].startsWith('data:')) {
+            copy[field] = '';
+          }
+        });
+        ['photoDataUrls', 'photos'].forEach((field) => {
+          if (Array.isArray(copy[field])) {
+            copy[field] = copy[field].filter(
+              (u) => typeof u === 'string' && !u.startsWith('data:')
+            );
+          }
+        });
+        return copy;
+      });
+    }
+
+    function loadLocalState() {
+      try {
+        const rawRecords = localStorage.getItem(STORAGE_KEYS.RECORDS);
+        const parsedRecords = rawRecords ? JSON.parse(rawRecords) : [];
+        medicalRecords = Array.isArray(parsedRecords) ? parsedRecords : [];
+      } catch {
+        medicalRecords = [];
       }
 
-      function saveLocalState() {
-        try {
-          localStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(medicalRecords));
-        } catch (err) {
-          console.warn('Gagal menyimpan medicalRecords ke localStorage (kemungkinan kuota foto penuh):', err);
-        }
-        try {
-          localStorage.setItem(STORAGE_KEYS.ACTIVATED_EVENTS, JSON.stringify(activatedEventConfigs));
-          localStorage.setItem(STORAGE_KEYS.ACTIVE_SESSIONS, JSON.stringify(activeStaffSessions));
-          localStorage.setItem(STORAGE_KEYS.CUSTOM_ICD, JSON.stringify(customIcdEntries));
-        } catch (err) {
-          console.warn('Gagal menyimpan metadata ke localStorage:', err);
-        }
-        try {
-          if (currentAuthSession) {
-            sessionStorage.setItem(STORAGE_KEYS.CURRENT_AUTH, JSON.stringify(currentAuthSession));
-          } else {
-            sessionStorage.removeItem(STORAGE_KEYS.CURRENT_AUTH);
-          }
-        } catch {}
+      try {
+        const rawConfigs = localStorage.getItem(STORAGE_KEYS.ACTIVE_CONFIGS);
+        const parsedConfigs = rawConfigs ? JSON.parse(rawConfigs) : [];
+        activatedEventConfigs = Array.isArray(parsedConfigs) ? parsedConfigs : [];
+      } catch {
+        activatedEventConfigs = [];
       }
 
-      async function postToGas(payload) {
+      try {
+        const rawStaff = localStorage.getItem(STORAGE_KEYS.STAFF_SESSIONS);
+        const parsedStaff = rawStaff ? JSON.parse(rawStaff) : [];
+        activeStaffSessions = Array.isArray(parsedStaff) ? parsedStaff : [];
+      } catch {
+        activeStaffSessions = [];
+      }
+
+      try {
+        const rawCustomIcd = localStorage.getItem(STORAGE_KEYS.CUSTOM_ICD_LIST);
+        const parsedIcd = rawCustomIcd ? JSON.parse(rawCustomIcd) : [];
+        customIcdEntries = Array.isArray(parsedIcd) ? parsedIcd : [];
+      } catch {
+        customIcdEntries = [];
+      }
+
+      try {
+        const rawAuth = sessionStorage.getItem(STORAGE_KEYS.CURRENT_AUTH);
+        const parsedAuth = rawAuth ? JSON.parse(rawAuth) : null;
+        currentAuthSession = parsedAuth && typeof parsedAuth === 'object' ? parsedAuth : null;
+      } catch {
+        currentAuthSession = null;
+      }
+
+      hasHydratedLocalState = true;
+    }
+
+    function saveLocalState() {
+      // Simpan config, session, ICD, dan auth terlebih dulu agar tidak terblokir ukuran foto
+      safeStorageSet(localStorage, STORAGE_KEYS.ACTIVE_CONFIGS, JSON.stringify(activatedEventConfigs));
+      safeStorageSet(localStorage, STORAGE_KEYS.STAFF_SESSIONS, JSON.stringify(activeStaffSessions));
+      safeStorageSet(localStorage, STORAGE_KEYS.CUSTOM_ICD_LIST, JSON.stringify(customIcdEntries));
+
+      if (currentAuthSession) {
+        safeStorageSet(sessionStorage, STORAGE_KEYS.CURRENT_AUTH, JSON.stringify(currentAuthSession));
+      } else {
         try {
-          const res = await fetch(GAS_WEBAPP_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify(payload)
-          });
-          if (!res.ok) return null;
-          const text = await res.text();
-          try {
-            return JSON.parse(text);
-          } catch {
-            return null;
-          }
+          sessionStorage.removeItem(STORAGE_KEYS.CURRENT_AUTH);
         } catch {
+          // Abaikan jika sessionStorage dibatasi
+        }
+      }
+
+      // Coba simpan rekam medis lengkap; jika kuota penuh, simpan versi teks tanpa base64 foto
+      const savedFull = safeStorageSet(localStorage, STORAGE_KEYS.RECORDS, JSON.stringify(medicalRecords));
+      if (!savedFull) {
+        const lightRecords = stripHeavyPhotosForCache(medicalRecords);
+        safeStorageSet(localStorage, STORAGE_KEYS.RECORDS, JSON.stringify(lightRecords));
+      }
+    }
+
+    function buildGasUrl(params = {}) {
+      const baseUrl = String(GAS_WEBAPP_URL || '').trim();
+      if (!baseUrl) return '';
+      try {
+        const url = new URL(baseUrl);
+        Object.entries(params).forEach(([key, val]) => {
+          if (val !== undefined && val !== null) {
+            url.searchParams.set(key, String(val));
+          }
+        });
+        return url.toString();
+      } catch {
+        const sep = baseUrl.includes('?') ? '&' : '?';
+        const qs = new URLSearchParams(params).toString();
+        return qs ? `${baseUrl}${sep}${qs}` : baseUrl;
+      }
+    }
+
+    function parseGasJsonText(rawText) {
+      const text = String(rawText || '').trim();
+      if (!text) throw new Error('Respons GAS kosong');
+      if (text.startsWith('<')) {
+        throw new Error('Respons GAS berupa HTML (pastikan deploy Web App: Anyone & URL berakhiran /exec)');
+      }
+      return JSON.parse(text);
+    }
+
+    function extractGasStatePayload(raw) {
+      if (!raw || typeof raw !== 'object') return null;
+      if (raw.ok === false || raw.error) return null;
+      const candidate =
+        raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)
+          ? raw.data
+          : raw;
+      const hasKnownArray =
+        Array.isArray(candidate.records) ||
+        Array.isArray(candidate.activatedConfigs) ||
+        Array.isArray(candidate.staffSessions) ||
+        Array.isArray(candidate.customIcdEntries);
+      return hasKnownArray ? candidate : null;
+    }
+
+    async function fetchGasGetJson(params, timeoutMs = GAS_REQUEST_TIMEOUT_MS) {
+      const url = buildGasUrl(params);
+      if (!url) throw new Error('GAS_WEBAPP_URL kosong');
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        // Tanpa header kustom agar tidak memicu preflight OPTIONS yang ditolak GAS
+        const res = await fetch(url, {
+          method: 'GET',
+          mode: 'cors',
+          credentials: 'omit',
+          redirect: 'follow',
+          cache: 'no-store',
+          signal: controller.signal
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const rawText = await res.text();
+        return parseGasJsonText(rawText);
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    function fetchGasJsonpGet(params, timeoutMs = GAS_REQUEST_TIMEOUT_MS) {
+      return new Promise((resolve, reject) => {
+        const callbackName = `__rosGasCb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const url = buildGasUrl({ ...params, callback: callbackName });
+        if (!url) {
+          reject(new Error('GAS_WEBAPP_URL kosong'));
+          return;
+        }
+
+        const script = document.createElement('script');
+        let settled = false;
+
+        const cleanup = () => {
+          clearTimeout(timeoutId);
+          if (script.parentNode) script.parentNode.removeChild(script);
+          try {
+            delete window[callbackName];
+          } catch {
+            window[callbackName] = undefined;
+          }
+        };
+
+        const timeoutId = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error('Timeout JSONP GAS'));
+        }, timeoutMs);
+
+        window[callbackName] = (payload) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (payload && typeof payload === 'object') {
+            resolve(payload);
+          } else {
+            reject(new Error('Payload JSONP tidak valid'));
+          }
+        };
+
+        script.src = url;
+        script.async = true;
+        script.onerror = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error('Fallback JSONP GAS gagal dimuat'));
+        };
+
+        (document.head || document.body).appendChild(script);
+      });
+    }
+
+    async function postToGas(payload) {
+      const baseUrl = String(GAS_WEBAPP_URL || '').trim();
+      if (!baseUrl) return null;
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), GAS_REQUEST_TIMEOUT_MS);
+      try {
+        // Content-Type text/plain menjaga request tetap simple request (tanpa preflight OPTIONS)
+        const res = await fetch(baseUrl, {
+          method: 'POST',
+          mode: 'cors',
+          credentials: 'omit',
+          redirect: 'follow',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload),
+          signal: controller.signal
+        });
+        if (!res.ok) {
+          console.warn(`POST GAS gagal (HTTP ${res.status})`);
           return null;
         }
+        const rawText = await res.text();
+        return parseGasJsonText(rawText);
+      } catch (err) {
+        console.warn('POST GAS gagal (CORS/jaringan):', err);
+        return null;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+
+      try {
+        window.ROS_PHARMACY_BRIDGE.sendUpsert({
+          recordId: pasien.id,
+          boxId: pasien.boxObatBase || (typeof extractBoxObatCode === 'function' ? extractBoxObatCode(pasien.boxObat) : '') || '',
+          addonBoxes: Array.isArray(pasien.boxAddons) ? pasien.boxAddons : [],
+          event: pasien.venue
+            ? `${pasien.eventName} — ${pasien.venue}`
+            : (pasien.eventName || ''),
+          posko: pasien.poskoPhase === 'after' ? pasien.poskoAfter : pasien.poskoBefore,
+          officer: pasien.petugasName
+            ? `${pasien.petugasName} (${pasien.petugasUser})`
+            : (pasien.petugasUser || ''),
+          medications: (Array.isArray(pasien.medications) ? pasien.medications : []).map((m) => ({
+            rawName: m.name,
+            qty: Number(m.qty) || 0
+          }))
+        });
+      } catch (err) {
+        console.warn('Gagal mengirim data ke ROS_PHARMACY_BRIDGE:', err);
+      }
+    }
+
+    async function syncFromGas(silent = false) {
+      const hasGasUrl = Boolean(String(GAS_WEBAPP_URL || '').trim());
+
+      // Mode lokal murni: tetap muat localStorage tiap sync agar antar-tab sinkron
+      if (!hasGasUrl) {
+        loadLocalState();
+      } else if (!hasHydratedLocalState) {
+        // Mode GAS: muat cache lokal sekali saat awal agar tidak menimpa state baru di memori
+        loadLocalState();
       }
 
-      async function syncFromGas(silent = false) {
-        try {
-          const res = await fetch(`${GAS_WEBAPP_URL}?action=get_state&_t=${Date.now()}`, { method: 'GET' });
-          if (!res.ok) {
-            if (!silent) showToast('Server sinkronisasi tidak merespons. Menggunakan data lokal.', 'warning');
-            return false;
+      if (hasGasUrl && gasSyncInFlight) {
+        return gasSyncInFlight;
+      }
+
+      const runSync = async () => {
+        let syncedFromGas = false;
+        let syncErrorMsg = '';
+
+        if (hasGasUrl) {
+          let statePayload = null;
+
+          // 1. Tarik data melalui fetch CORS standar
+          try {
+            const firstRaw = await fetchGasGetJson({ action: 'get_state', t: Date.now() });
+            statePayload = extractGasStatePayload(firstRaw);
+
+            // Jika respons tidak valid / cache server bermasalah, coba 1x bypass cache GAS
+            if (!statePayload) {
+              const retryRaw = await fetchGasGetJson({ action: 'get_state', nocache: '1', t: Date.now() });
+              statePayload = extractGasStatePayload(retryRaw);
+            }
+          } catch (fetchErr) {
+            syncErrorMsg = fetchErr?.message || 'Fetch CORS gagal';
+            console.warn('Fetch GAS gagal, mencoba fallback JSONP:', fetchErr);
+
+            // 2. Fallback JSONP bebas CORS (khusus bila HTML dibuka dari file:// atau redirect diblokir)
+            try {
+              const jsonpRaw = await fetchGasJsonpGet({ action: 'get_state', nocache: '1', t: Date.now() });
+              statePayload = extractGasStatePayload(jsonpRaw);
+              if (statePayload) syncErrorMsg = '';
+            } catch (jsonpErr) {
+              console.warn('Fallback JSONP GAS gagal:', jsonpErr);
+            }
           }
-          const text = await res.text();
-          let data = null;
-          try { data = JSON.parse(text); } catch { data = null; }
-          if (!data || typeof data !== 'object') {
-            if (!silent) showToast('Format respon sinkronisasi tidak valid. Data lokal tetap aman.', 'warning');
-            return false;
+
+          if (statePayload) {
+            if (Array.isArray(statePayload.records)) medicalRecords = statePayload.records;
+            if (Array.isArray(statePayload.activatedConfigs)) activatedEventConfigs = statePayload.activatedConfigs;
+            if (Array.isArray(statePayload.staffSessions)) activeStaffSessions = statePayload.staffSessions;
+            if (Array.isArray(statePayload.customIcdEntries)) customIcdEntries = statePayload.customIcdEntries;
+            saveLocalState();
+            syncedFromGas = true;
           }
-          if (Array.isArray(data.activatedEventConfigs)) activatedEventConfigs = data.activatedEventConfigs;
-          if (Array.isArray(data.activeStaffSessions)) activeStaffSessions = data.activeStaffSessions;
-          if (Array.isArray(data.medicalRecords)) medicalRecords = data.medicalRecords;
-          if (Array.isArray(data.customIcdEntries)) {
-            customIcdEntries = data.customIcdEntries;
-            applyCustomIcdEntriesToDirectory(customIcdEntries);
+        }
+
+        if (typeof applyCustomIcdEntriesToDirectory === 'function') {
+          applyCustomIcdEntriesToDirectory(customIcdEntries);
+        }
+        if (typeof populateLoginEventVenueSelects === 'function') {
+          populateLoginEventVenueSelects();
+        }
+
+        if (currentAuthSession) {
+          if (currentAuthSession.username !== 'ROS00') {
+            const devId = typeof getDeviceId === 'function' ? getDeviceId() : '';
+            const stillOnline = activeStaffSessions.some(
+              (s) => s.username === currentAuthSession.username && s.deviceId === devId
+            );
+            if (activeStaffSessions.length > 0 && !stillOnline) {
+              currentAuthSession = null;
+              saveLocalState();
+              if (typeof lockScreenTemporary === 'function') lockScreenTemporary();
+              if (typeof showToast === 'function') {
+                showToast('Sesi Anda telah dihentikan oleh Supervisor ROS00.', 'error');
+              }
+              return;
+            }
+            if (typeof syncStaffActivePoskoFromConfig === 'function') {
+              syncStaffActivePoskoFromConfig();
+            }
           }
-          saveLocalState();
-          updateLoginEventOptions();
-          if (currentAuthSession) {
+          if (typeof refreshAllActiveViews === 'function') {
             refreshAllActiveViews();
           }
-          if (!silent) showToast('Sinkronisasi data live berhasil.', 'success');
-          return true;
-        } catch {
-          if (!silent) showToast('Mode lokal aktif (gagal terhubung ke server GAS).', 'info');
-          return false;
         }
+
+        if (!silent && typeof showToast === 'function') {
+          if (!hasGasUrl) {
+            showToast('GAS_WEBAPP_URL belum diisi — menampilkan data cache lokal.', 'info');
+          } else if (syncedFromGas) {
+            showToast('Data berhasil disinkronkan dari GAS.', 'success');
+          } else {
+            showToast(
+              `Gagal menarik data dari GAS (${syncErrorMsg || 'cek CORS/deploy'}). Menampilkan cache lokal.`,
+              'error'
+            );
+          }
+        }
+      };
+
+      if (hasGasUrl) {
+        gasSyncInFlight = runSync().finally(() => {
+          gasSyncInFlight = null;
+        });
+        return gasSyncInFlight;
       }
+
+      return runSync();
+    }
 
       function syncRecordToPharmacyBridge(record) {
         try {
