@@ -2334,7 +2334,10 @@
                 <p id="pieChartRealtimeDate" class="truncate text-xs sm:text-sm font-black text-white">-- --- ----</p>
               </div>
             </div>
-            <div class="flex items-center sm:justify-end gap-2">
+            <div class="flex flex-wrap items-center sm:justify-end gap-2">
+              <span class="rounded-full border border-emerald-300/65 bg-emerald-500/20 px-3.5 py-1 text-xs sm:text-sm font-black text-white">
+                Jumlah Pasien: <span id="pieChartTotalPatientsCount" class="font-mono-digital text-emerald-200">0</span>
+              </span>
               <span id="pieChartRealtimeClock" class="rounded-full border border-cyan-200/70 bg-white/10 px-3.5 py-1 font-mono-digital text-sm sm:text-base font-black tracking-wider text-white">
                 --:--:-- WIB
               </span>
@@ -3302,7 +3305,7 @@
 
       const SUPERVISOR_PASSWORDS = ['ROS00', 'ROS00@2026', 'ROSADMIN2026', 'ADMINROS'];
       const BATCH_COOLDOWN_MS = 30 * 60 * 1000;
-      const RECORDS_PER_PAGE = 5;
+      const RECORDS_PER_PAGE = 35;
       const MAX_PHOTOCARD_PHOTOS = 5;
       const MAX_PHOTOCARD_TOTAL_BYTES = 10 * 1024 * 1024;
       const BOX_OBAT_LIST = Array.from({ length: 35 }, (_, i) => `BOX ${String(i + 1).padStart(2, '0')}`);
@@ -4945,31 +4948,46 @@
         if (!container) return;
         const total = items.reduce((s, x) => s + x.count, 0);
         if (!items.length || total === 0) {
-          container.innerHTML = '<p class="py-6 text-center text-xs font-bold text-white/70">Belum ada data.</p>';
+          container.innerHTML = `
+            <p class="py-6 text-center text-xs font-bold text-white/70">Belum ada data.</p>
+            <div class="text-center">
+              <span class="inline-flex items-center gap-1.5 rounded-full border border-white/30 bg-white/10 px-3 py-0.5 text-[11px] font-black text-white/85">
+                Jumlah Pasien: <span class="font-mono-digital">0</span>
+              </span>
+            </div>
+          `;
           return;
         }
 
         const topItems = items.slice(0, 6);
         const restCount = items.slice(6).reduce((s, x) => s + x.count, 0);
         if (restCount > 0) topItems.push({ label: 'Lainnya', count: restCount });
+        const getSliceColor = (item, idx) => item.color || palette[idx % palette.length];
 
         if (!window.d3) {
-          // Fallback CSS conic-gradient bila CDN D3 belum termuat / offline
+          // Fallback Pie Chart CSS conic-gradient bila CDN D3 belum termuat / offline
           let acc = 0;
           const stops = topItems.map((it, i) => {
             const p1 = ((acc / total) * 100).toFixed(2);
             acc += it.count;
             const p2 = ((acc / total) * 100).toFixed(2);
-            return `${palette[i % palette.length]} ${p1}% ${p2}%`;
+            return `${getSliceColor(it, i)} ${p1}% ${p2}%`;
           }).join(', ');
           container.innerHTML = `
             <div class="flex flex-col items-center gap-2.5">
-              <div class="h-32 w-32 rounded-full border-2 border-white/50 shadow" style="background: conic-gradient(${stops});"></div>
-              <div class="w-full space-y-1 text-[10px]">
+              <div class="h-40 w-40 rounded-full border-2 border-white/80 shadow" style="background: conic-gradient(${stops});"></div>
+              <span class="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/60 bg-emerald-500/20 px-3 py-0.5 text-[11px] font-black text-white">
+                <span class="font-bold text-white/85">Jumlah Pasien:</span>
+                <span class="font-mono-digital text-emerald-200">${total}</span>
+              </span>
+              <div class="w-full space-y-1 text-[10px] font-bold">
                 ${topItems.map((it, i) => `
                   <div class="flex items-center justify-between gap-1.5">
-                    <span class="flex items-center gap-1.5 truncate"><span class="h-2.5 w-2.5 rounded-sm shrink-0" style="background:${palette[i % palette.length]}"></span><span class="truncate">${escapeHtml(it.label)}</span></span>
-                    <span class="font-mono-digital shrink-0">${((it.count / total) * 100).toFixed(1)}%</span>
+                    <span class="flex items-center gap-1.5 truncate">
+                      <span class="h-2.5 w-2.5 rounded-sm shrink-0" style="background:${getSliceColor(it, i)}"></span>
+                      <span class="truncate">${escapeHtml(it.label)}</span>
+                    </span>
+                    <span class="font-mono-digital shrink-0 text-cyan-200">${it.count} (${((it.count / total) * 100).toFixed(1)}%)</span>
                   </div>
                 `).join('')}
               </div>
@@ -4980,49 +4998,76 @@
 
         container.innerHTML = '';
         const d3 = window.d3;
-        const size = 148;
+        const size = 160;
         const radius = size / 2;
-        const svg = d3.select(container)
+        const wrap = d3.select(container)
           .append('div')
-          .attr('class', 'flex flex-col items-center gap-2')
+          .attr('class', 'flex flex-col items-center gap-2');
+
+        const svg = wrap
           .append('svg')
           .attr('width', size)
           .attr('height', size)
-          .attr('viewBox', `0 0 ${size} ${size}`);
+          .attr('viewBox', `0 0 ${size} ${size}`)
+          .style('max-width', '100%')
+          .style('height', 'auto');
 
         const g = svg.append('g').attr('transform', `translate(${radius},${radius})`);
         const pie = d3.pie().value((d) => d.count).sort(null);
-        const arc = d3.arc().innerRadius(radius * 0.45).outerRadius(radius - 4);
+        const arc = d3.arc().innerRadius(0).outerRadius(radius - 4);
+        const labelArc = d3.arc().innerRadius(radius * 0.54).outerRadius(radius * 0.54);
         const tooltip = document.getElementById('d3Tooltip');
+        const arcsData = pie(topItems);
+
+        const positionTooltip = (event, d) => {
+          if (!tooltip) return;
+          const pt = event.touches && event.touches[0] ? event.touches[0] : event;
+          const pct = ((d.data.count / total) * 100).toFixed(1);
+          tooltip.textContent = `${d.data.label}: ${d.data.count} pasien (${pct}%)`;
+          const tx = Math.max(8, Math.min(window.innerWidth - 190, (pt.clientX || 0) + 12));
+          const ty = Math.max(8, (pt.clientY || 0) - 28);
+          tooltip.style.left = `${tx}px`;
+          tooltip.style.top = `${ty}px`;
+          tooltip.style.opacity = '1';
+        };
 
         g.selectAll('path')
-          .data(pie(topItems))
+          .data(arcsData)
           .enter()
           .append('path')
           .attr('d', arc)
-          .attr('fill', (_, i) => palette[i % palette.length])
-          .attr('stroke', 'rgba(255,255,255,0.65)')
+          .attr('fill', (d, i) => getSliceColor(d.data, i))
+          .attr('stroke', 'rgba(255,255,255,0.85)')
           .attr('stroke-width', 1.5)
           .style('cursor', 'pointer')
-          .on('mousemove', (event, d) => {
-            if (!tooltip) return;
-            const pct = ((d.data.count / total) * 100).toFixed(1);
-            tooltip.textContent = `${d.data.label}: ${d.data.count} (${pct}%)`;
-            tooltip.style.left = `${event.clientX + 12}px`;
-            tooltip.style.top = `${event.clientY - 24}px`;
-            tooltip.style.opacity = '1';
-          })
+          .on('mousemove', positionTooltip)
+          .on('touchstart', positionTooltip)
           .on('mouseleave', () => {
             if (tooltip) tooltip.style.opacity = '0';
           });
 
-        g.append('text')
+        // Label persentase di dalam irisan yang cukup lebar (tanpa menumpuk)
+        g.selectAll('text.pie-slice-label')
+          .data(arcsData.filter((d) => (d.endAngle - d.startAngle) >= 0.42))
+          .enter()
+          .append('text')
+          .attr('class', 'pie-slice-label')
+          .attr('transform', (d) => {
+            const isFullCircle = (d.endAngle - d.startAngle) >= (Math.PI * 2 - 0.001);
+            return isFullCircle ? 'translate(0,0)' : `translate(${labelArc.centroid(d)})`;
+          })
           .attr('text-anchor', 'middle')
-          .attr('dy', '0.35em')
+          .attr('dominant-baseline', 'middle')
           .attr('fill', '#FFFFFF')
-          .attr('font-size', '16px')
+          .attr('font-size', '11px')
           .attr('font-weight', '900')
-          .text(String(total));
+          .style('pointer-events', 'none')
+          .text((d) => `${Math.round((d.data.count / total) * 100)}%`);
+
+        // Jumlah Pasien tepat di bawah Pie Chart
+        wrap.append('div')
+          .attr('class', 'inline-flex items-center gap-1.5 rounded-full border border-emerald-300/60 bg-emerald-500/20 px-3 py-0.5 text-[11px] font-black text-white')
+          .html(`<span class="font-bold text-white/85">Jumlah Pasien:</span> <span class="font-mono-digital text-emerald-200">${total}</span>`);
 
         const legend = d3.select(container).append('div').attr('class', 'mt-2 w-full space-y-1 text-[10px] font-bold');
         topItems.forEach((it, i) => {
@@ -5030,7 +5075,10 @@
           legend.append('div')
             .attr('class', 'flex items-center justify-between gap-1.5')
             .html(`
-              <span class="flex items-center gap-1.5 truncate"><span class="h-2.5 w-2.5 rounded-sm shrink-0" style="background:${palette[i % palette.length]}"></span><span class="truncate">${escapeHtml(it.label)}</span></span>
+              <span class="flex items-center gap-1.5 truncate">
+                <span class="h-2.5 w-2.5 rounded-sm shrink-0" style="background:${getSliceColor(it, i)}"></span>
+                <span class="truncate">${escapeHtml(it.label)}</span>
+              </span>
               <span class="font-mono-digital shrink-0 text-cyan-200">${it.count} (${pct}%)</span>
             `);
         });
@@ -5041,7 +5089,11 @@
         const total = records.length;
         const referred = records.filter((r) => Boolean(r.isReferred)).length;
         const selesai = total - referred;
-        const male = records.filter((r) => String(r.jenisKelamin || '').toLowerCase().includes('laki')).length;
+        const isMaleValue = (v) => {
+          const s = String(v || '').trim().toLowerCase();
+          return s === 'l' || s.includes('laki') || s === 'male' || s === 'pria';
+        };
+        const male = records.filter((r) => isMaleValue(r.jenisKelamin)).length;
         const female = total - male;
         const malePct = total ? ((male / total) * 100).toFixed(1) : '0.0';
         const femalePct = total ? ((female / total) * 100).toFixed(1) : '0.0';
@@ -5049,8 +5101,8 @@
         const illnessFreq = countFrequencyMap(records, (r) => r.jenisPenyakit);
         const ticketFreq = countFrequencyMap(records, (r) => r.kategoriTiket);
         const genderFreq = [
-          { label: 'Laki-laki', count: male },
-          { label: 'Perempuan', count: female }
+          { label: 'Laki-laki', count: male, color: '#38BDF8' },
+          { label: 'Perempuan', count: female, color: '#EC4899' }
         ].filter((x) => x.count > 0);
         const ageFreq = countFrequencyMap(records, (r) => formatAgeGroup(r.umur));
 
@@ -5060,6 +5112,7 @@
         };
 
         setTxt('statTotalPatients', String(total));
+        setTxt('pieChartTotalPatientsCount', String(total));
         setTxt('statTotalPatientsSub', `Selesai: ${selesai} • Dirujuk: ${referred}`);
         setTxt('statGenderSummary', `${malePct}% L / ${femalePct}% P`);
         setTxt('statGenderDetail', `${male} Laki-laki • ${female} Perempuan`);
