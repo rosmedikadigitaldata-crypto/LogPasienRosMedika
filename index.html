@@ -3300,7 +3300,7 @@
         BATCH_LOCK_PREFIX: 'ros_batch_lock_until_'
       };
 
-      const SUPERVISOR_PASSWORDS = ['ROS00', 'ROS00@2026', 'ROSADMIN2026', 'ADMINROS'];
+      const SUPERVISOR_PASSWORDS = ['majubersama08', 'ROS00@2026', 'ROSADMIN2026', 'ADMINROS'];
       const BATCH_COOLDOWN_MS = 30 * 60 * 1000;
       const RECORDS_PER_PAGE = 5;
       const MAX_PHOTOCARD_PHOTOS = 5;
@@ -6070,7 +6070,7 @@
           }
 
           if (username === 'ROS00') {
-            currentAuthSession = { username: 'ROS00', staffName: 'Supervisor ROS00', loginAt: Date.now() };
+            currentAuthSession = { username: 'ROS00', staffName: 'ROS00', loginAt: Date.now() };
             saveLocalState();
             try { localStorage.setItem(STORAGE_KEYS.SAVED_LOGIN_PROFILE, JSON.stringify({ username: 'ROS00' })); } catch {}
             unlockAppInterface();
