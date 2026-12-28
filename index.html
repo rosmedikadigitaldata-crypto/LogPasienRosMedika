@@ -5789,114 +5789,977 @@
         showToast(`${rows.length} baris berhasil diexport ke CSV.`, 'success');
       }
 
-      function executeSummaryPngExport(eventName, venue, lang = 'id') {
-        const rows = medicalRecords.filter((r) => {
-          if (eventName && normalizeEventKey(r.eventName) !== normalizeEventKey(eventName)) return false;
-          if (venue && normalizeEventKey(r.venue) !== normalizeEventKey(venue)) return false;
-          return true;
-        });
+      // =====================================================================
+      // EXPORT PNG LOG PASIEN (PIE CHART + WAKTU INPUT PERTAMA/TERAKHIR)
+      // =====================================================================
+      const _RPT_PALETTE = [
+        '#22D3EE', // 1. Cyan
+        '#FFFFFF', // 2. White
+        '#FACC15', // 3. Yellow
+        '#FB923C', // 4. Orange
+        '#10B981', // 5. Emerald
+        '#F472B6', // 6. Pink
+        '#A78BFA', // 7. Purple
+        '#38BDF8', // 8. Sky
+        '#A3E635', // 9. Lime
+        '#F87171', // 10. Red
+        '#818CF8', // 11. Indigo
+        '#2DD4BF'  // 12. Teal
+      ];
 
-        const total = rows.length;
-        const referred = rows.filter((r) => Boolean(r.isReferred)).length;
-        const male = rows.filter((r) => String(r.jenisKelamin || '').toLowerCase().includes('laki')).length;
-        const female = total - male;
-        const topIllness = countFrequencyMap(rows, (r) => r.jenisPenyakit).slice(0, 5);
-        const topTickets = countFrequencyMap(rows, (r) => r.kategoriTiket).slice(0, 5);
+      function _rptRoundRect(ctx, x, y, w, h, r) {
+        if (typeof drawCanvasRoundedRect === 'function') {
+          drawCanvasRoundedRect(ctx, x, y, w, h, r);
+          return;
+        }
+        const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+      }
 
-        const canvas = document.createElement('canvas');
-        canvas.width = 1080;
-        canvas.height = 820;
-        const ctx = canvas.getContext('2d');
+      function _rptTruncate(ctx, text, maxWidth) {
+        const s = String(text ?? '');
+        if (!s || ctx.measureText(s).width <= maxWidth) return s;
+        let out = s;
+        while (out.length > 0 && ctx.measureText(out + '...').width > maxWidth) {
+          out = out.slice(0, -1);
+        }
+        return out ? (out.trimEnd() + '...') : '';
+      }
 
-        const grad = ctx.createRadialGradient(540, 410, 60, 540, 410, 820);
-        grad.addColorStop(0, '#3B65C2');
-        grad.addColorStop(1, '#13224E');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 1080, 820);
-
-        drawRosBrandLogoOnCanvas(ctx, 52, 42, 0.36);
-        const isEn = lang === 'en';
-        const isBi = lang === 'bilingual';
-        const lbl = (idT, enT) => (isEn ? enT : (isBi ? `${idT} / ${enT}` : idT));
-
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = '900 28px Inter, sans-serif';
-        drawOutlinedCanvasText(ctx, lbl('RINGKASAN LOG PASIEN EVENT', 'EVENT MEDICAL LOG SUMMARY'), 210, 74);
-        ctx.fillStyle = '#BAE6FD';
-        ctx.font = '700 17px Inter, sans-serif';
-        drawOutlinedCanvasText(ctx, `${eventName || lbl('Semua Event', 'All Events')} • ${venue || lbl('Semua Venue', 'All Venues')}`, 210, 104);
-
-        const kpis = [
-          [lbl('TOTAL PASIEN', 'TOTAL PATIENTS'), String(total), '#38BDF8'],
-          [lbl('SELESAI', 'COMPLETED'), String(total - referred), '#34D399'],
-          [lbl('DIRUJUK', 'REFERRED'), String(referred), '#F87171'],
-          [lbl('L / P', 'M / F'), `${male} / ${female}`, '#FACC15']
-        ];
-        kpis.forEach((k, idx) => {
-          const x = 52 + idx * 250;
-          drawCanvasRoundedRect(ctx, x, 150, 232, 110, 20);
-          ctx.fillStyle = 'rgba(255,255,255,0.10)';
-          ctx.fill();
-          ctx.strokeStyle = k[2];
-          ctx.lineWidth = 2;
-          ctx.stroke();
-          ctx.fillStyle = '#E0F2FE';
-          ctx.font = '800 14px Inter, sans-serif';
-          drawOutlinedCanvasText(ctx, k[0], x + 22, 188);
-          ctx.fillStyle = '#FFFFFF';
-          ctx.font = '900 38px JetBrains Mono, monospace';
-          drawOutlinedCanvasText(ctx, k[1], x + 22, 238);
-        });
-
-        const drawRankCard = (title, items, startX, startY) => {
-          drawCanvasRoundedRect(ctx, startX, startY, 476, 420, 22);
-          ctx.fillStyle = 'rgba(255,255,255,0.08)';
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-          ctx.fillStyle = '#FACC15';
-          ctx.font = '900 18px Inter, sans-serif';
-          drawOutlinedCanvasText(ctx, title, startX + 24, startY + 42);
-
-          if (!items.length) {
-            ctx.fillStyle = 'rgba(255,255,255,0.75)';
-            ctx.font = '700 16px Inter, sans-serif';
-            drawOutlinedCanvasText(ctx, lbl('Belum ada data', 'No data'), startX + 24, startY + 100);
-            return;
+      function _rptWrapLines(ctx, text, maxWidth, maxLines = 4) {
+        const words = String(text || '-').replace(/\s+/g, ' ').trim().split(' ');
+        const lines = [];
+        let cur = '';
+        for (let i = 0; i < words.length; i++) {
+          const w = words[i];
+          const test = cur ? `${cur} ${w}` : w;
+          if (ctx.measureText(test).width <= maxWidth) {
+            cur = test;
+          } else {
+            if (cur) lines.push(cur);
+            cur = w;
           }
-          items.forEach((it, idx) => {
-            const ry = startY + 86 + idx * 64;
-            const pct = total ? (it.count / total) : 0;
+        }
+        if (cur) lines.push(cur);
+        if (lines.length > maxLines) {
+          const kept = lines.slice(0, maxLines);
+          kept[maxLines - 1] = _rptTruncate(ctx, kept[maxLines - 1] + '...', maxWidth);
+          return kept;
+        }
+        return lines;
+      }
+
+      function _rptIsBrightColor(hex) {
+        const h = String(hex || '').replace('#', '');
+        if (h.length !== 6) return false;
+        const r = parseInt(h.slice(0, 2), 16);
+        const g = parseInt(h.slice(2, 4), 16);
+        const b = parseInt(h.slice(4, 6), 16);
+        return (0.299 * r + 0.587 * g + 0.114 * b) > 175;
+      }
+
+      // Format timestamp selalu dikunci ke WIB (UTC+7) agar konsisten di semua device/browser
+      function _rptFormatWibFromMs(ms, lang) {
+        const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        const months = lang === 'en' ? MONTHS_EN : MONTHS_ID;
+
+        const shifted = new Date(ms + 7 * 3600 * 1000);
+        const day = String(shifted.getUTCDate()).padStart(2, '0');
+        const monIdx = shifted.getUTCMonth();
+        const monNum = String(monIdx + 1).padStart(2, '0');
+        const year = shifted.getUTCFullYear();
+        const hh = String(shifted.getUTCHours()).padStart(2, '0');
+        const mm = String(shifted.getUTCMinutes()).padStart(2, '0');
+        const ss = String(shifted.getUTCSeconds()).padStart(2, '0');
+
+        return {
+          dateShort: `${day} ${months[monIdx]} ${year}`,
+          isoDate: `${year}-${monNum}-${day}`,
+          full: `${day} ${months[monIdx]} ${year} • ${hh}:${mm}:${ss} WIB`
+        };
+      }
+
+      // Parsing berbagai format tanggal/jam ke milidetik dengan default timezone WIB (+07:00)
+      function _rptParseTimestampMs(raw) {
+        if (raw === null || raw === undefined || raw === '') return NaN;
+        if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+        if (raw instanceof Date && !isNaN(raw.getTime())) return raw.getTime();
+
+        const s = String(raw).trim();
+        if (!s || s === '-') return NaN;
+
+        // 1. ISO lengkap dengan timezone (Z atau ±HH:MM)
+        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+          const parsed = Date.parse(s);
+          if (!isNaN(parsed)) return parsed;
+        }
+
+        // 2. DD/MM/YYYY atau DD-MM-YYYY (mendukung pemisah jam ':' atau '.', plus 'WIB')
+        const mId = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:[,\s•T-]+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?)?/);
+        if (mId) {
+          const dNum = Number(mId[1]);
+          const mNum = Number(mId[2]);
+          if (dNum >= 1 && dNum <= 31 && mNum >= 1 && mNum <= 12) {
+            const dd = String(dNum).padStart(2, '0');
+            const mm = String(mNum).padStart(2, '0');
+            const yyyy = mId[3];
+            const hh = (mId[4] || '00').padStart(2, '0');
+            const mi = (mId[5] || '00').padStart(2, '0');
+            const ss = (mId[6] || '00').padStart(2, '0');
+            const ms = Date.parse(`${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+07:00`);
+            if (!isNaN(ms)) return ms;
+          }
+        }
+
+        // 3. YYYY-MM-DD (tanpa timezone -> asumsikan WIB +07:00)
+        const mIso = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})(?:[,\s•T]+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?)?/);
+        if (mIso) {
+          const mNum = Number(mIso[2]);
+          const dNum = Number(mIso[3]);
+          if (dNum >= 1 && dNum <= 31 && mNum >= 1 && mNum <= 12) {
+            const yyyy = mIso[1];
+            const mm = String(mNum).padStart(2, '0');
+            const dd = String(dNum).padStart(2, '0');
+            const hh = (mIso[4] || '00').padStart(2, '0');
+            const mi = (mIso[5] || '00').padStart(2, '0');
+            const ss = (mIso[6] || '00').padStart(2, '0');
+            const ms = Date.parse(`${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+07:00`);
+            if (!isNaN(ms)) return ms;
+          }
+        }
+
+        // 4. Format teks bulan Indonesia / Inggris: "22 Des 2026 • 21:04:59 WIB"
+        const monthMap = {
+          jan: '01', januari: '01', january: '01',
+          feb: '02', februari: '02', february: '02',
+          mar: '03', maret: '03', march: '03',
+          apr: '04', april: '04',
+          mei: '05', may: '05',
+          jun: '06', juni: '06', june: '06',
+          jul: '07', juli: '07', july: '07',
+          agu: '08', agt: '08', agustus: '08', aug: '08', august: '08',
+          sep: '09', sept: '09', september: '09',
+          okt: '10', oktober: '10', oct: '10', october: '10',
+          nov: '11', november: '11',
+          des: '12', desember: '12', dec: '12', december: '12'
+        };
+        const mTxt = s.toLowerCase().match(/^(\d{1,2})\s+([a-z]+)\.?\s+(\d{4})(?:[,\s•-]+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?)?/);
+        if (mTxt && monthMap[mTxt[2]]) {
+          const dd = mTxt[1].padStart(2, '0');
+          const mm = monthMap[mTxt[2]];
+          const yyyy = mTxt[3];
+          const hh = (mTxt[4] || '00').padStart(2, '0');
+          const mi = (mTxt[5] || '00').padStart(2, '0');
+          const ss = (mTxt[6] || '00').padStart(2, '0');
+          const ms = Date.parse(`${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+07:00`);
+          if (!isNaN(ms)) return ms;
+        }
+
+        const fallback = Date.parse(s);
+        return isNaN(fallback) ? NaN : fallback;
+      }
+
+      function _rptIsReferred(rec) {
+        const v = rec?.isReferred;
+        if (v === true) return true;
+        const s = String(v || '').trim().toLowerCase();
+        return s === 'true' || s === '1' || s === 'ya' || s === 'yes' || s.includes('rujuk') || s.includes('refer');
+      }
+
+      function _rptIsFemale(genderVal) {
+        const s = String(genderVal || '').trim().toLowerCase();
+        return s === 'p' || s === 'f' || s.includes('peremp') || s.includes('wanita') || s.includes('female') || s.includes('cewek');
+      }
+
+      function _rptAggregateCounts(list, keyGetter) {
+        const map = new Map();
+        (Array.isArray(list) ? list : []).forEach((item) => {
+          const rawLabel = String(keyGetter(item) ?? '-').replace(/\s+/g, ' ').trim() || '-';
+          const normKey = rawLabel.toLowerCase();
+          let bucket = map.get(normKey);
+          if (!bucket) {
+            bucket = { qty: 0, variants: new Map() };
+            map.set(normKey, bucket);
+          }
+          bucket.qty += 1;
+          bucket.variants.set(rawLabel, (bucket.variants.get(rawLabel) || 0) + 1);
+        });
+
+        return [...map.values()]
+          .map((bucket) => {
+            let bestLabel = '-';
+            let bestCount = -1;
+            bucket.variants.forEach((count, variantLabel) => {
+              if (count > bestCount) {
+                bestCount = count;
+                bestLabel = variantLabel;
+              }
+            });
+            return { label: bestLabel, qty: bucket.qty };
+          })
+          .sort((a, b) => (b.qty - a.qty) || a.label.localeCompare(b.label, 'id', { sensitivity: 'base' }));
+      }
+
+      async function _rptLoadImgSafe(src) {
+        return new Promise((resolve) => {
+          if (!src) return resolve(null);
+          const img = new Image();
+          if (/^https?:/i.test(src)) img.crossOrigin = 'anonymous';
+          img.onload = () => resolve(img.naturalWidth > 0 ? img : null);
+          img.onerror = () => resolve(null);
+          img.src = src;
+        });
+      }
+
+      function _rptIsCanvasSafeToExport(testCanvas) {
+        try {
+          testCanvas.toDataURL('image/png');
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      // Menggambar logo asli webapp langsung di header (default tanpa kotak putih).
+      // Mengembalikan lebar logo yang digambar agar posisi teks judul otomatis presisi.
+      async function _rptDrawWebappLogo(ctx, x, y, maxW, maxH, logoSrc, whitePill = false) {
+        const padX = whitePill ? 12 : 0;
+        const padY = whitePill ? 8 : 0;
+        const availW = maxW - padX * 2;
+        const availH = maxH - padY * 2;
+
+        const drawDrawable = (drawable, dw, dh) => {
+          const scale = Math.min(availW / dw, availH / dh);
+          const rw = dw * scale;
+          const rh = dh * scale;
+          const boxW = whitePill ? Math.max(120, rw + padX * 2) : rw;
+          if (whitePill) {
+            _rptRoundRect(ctx, x, y, boxW, maxH, 14);
             ctx.fillStyle = '#FFFFFF';
-            ctx.font = '700 15px Inter, sans-serif';
-            drawOutlinedCanvasText(ctx, truncateCanvasText(ctx, `${idx + 1}. ${translateTextAuto(it.label, lang)}`, 320), startX + 24, ry);
-            ctx.textAlign = 'right';
-            ctx.fillStyle = '#BAE6FD';
-            ctx.font = '800 15px JetBrains Mono, monospace';
-            drawOutlinedCanvasText(ctx, `${it.count} (${(pct * 100).toFixed(1)}%)`, startX + 452, ry);
-            ctx.textAlign = 'left';
-            drawCanvasRoundedRect(ctx, startX + 24, ry + 12, 428, 16, 8);
-            ctx.fillStyle = 'rgba(255,255,255,0.16)';
             ctx.fill();
-            drawCanvasRoundedRect(ctx, startX + 24, ry + 12, Math.max(12, Math.round(428 * pct)), 16, 8);
-            ctx.fillStyle = '#38BDF8';
-            ctx.fill();
-          });
+            ctx.drawImage(drawable, x + (boxW - rw) / 2, y + (maxH - rh) / 2, rw, rh);
+            return boxW;
+          }
+          ctx.drawImage(drawable, x, y + (maxH - rh) / 2, rw, rh);
+          return rw;
         };
 
-        drawRankCard(lbl('TOP 5 DIAGNOSIS', 'TOP 5 DIAGNOSES'), topIllness, 52, 294);
-        drawRankCard(lbl('TOP 5 KATEGORI TIKET', 'TOP 5 TICKET CATEGORIES'), topTickets, 552, 294);
+        // 1. Cek options.logoSrc atau elemen <img> logo ROS di DOM webapp
+        const imgSelectors = [
+          'img[data-ros-logo]',
+          'img#rosLogoImg',
+          'img#headerRosLogo',
+          'img#sidebarRosLogo',
+          'header img[alt*="ros" i]',
+          'aside img[alt*="ros" i]',
+          '#loginScreen img[alt*="ros" i]'
+        ];
+        let candidateImgSrc = logoSrc || '';
+        if (!candidateImgSrc) {
+          for (const sel of imgSelectors) {
+            const el = document.querySelector(sel);
+            if (el && el.currentSrc) {
+              candidateImgSrc = el.currentSrc;
+              break;
+            }
+          }
+        }
+        if (candidateImgSrc) {
+          const loaded = await _rptLoadImgSafe(candidateImgSrc);
+          if (loaded) {
+            const tCanvas = document.createElement('canvas');
+            tCanvas.width = loaded.naturalWidth;
+            tCanvas.height = loaded.naturalHeight;
+            tCanvas.getContext('2d').drawImage(loaded, 0, 0);
+            if (_rptIsCanvasSafeToExport(tCanvas)) {
+              return drawDrawable(loaded, loaded.naturalWidth, loaded.naturalHeight);
+            }
+          }
+        }
 
-        ctx.fillStyle = 'rgba(255,255,255,0.75)';
-        ctx.font = '700 14px Inter, sans-serif';
-        drawOutlinedCanvasText(ctx, `ROS Medical Event Summary • ${getWibDateParts().fullTimestampWib}`, 52, 770);
+        // 2. Gunakan drawRosBrandLogoOnCanvas() bawaan webapp (auto-trim margin transparan)
+        if (typeof drawRosBrandLogoOnCanvas === 'function') {
+          try {
+            const tCanvas = document.createElement('canvas');
+            tCanvas.width = 1200;
+            tCanvas.height = 600;
+            const tCtx = tCanvas.getContext('2d');
+            drawRosBrandLogoOnCanvas(tCtx, 100, 100, 0.55);
 
-        const langSuffix = lang === 'en' ? '_EN' : (lang === 'bilingual' ? '_ID_EN' : '_ID');
-        const link = document.createElement('a');
-        link.download = `ROS_Summary_${getWibDateParts().dateIso}${langSuffix}.png`;
-        link.href = canvas.toDataURL('image/png');
-        link.click();
+            const pixels = tCtx.getImageData(0, 0, tCanvas.width, tCanvas.height).data;
+            let minX = tCanvas.width, minY = tCanvas.height, maxX = -1, maxY = -1;
+            for (let py = 0; py < tCanvas.height; py++) {
+              for (let px = 0; px < tCanvas.width; px++) {
+                const alpha = pixels[(py * tCanvas.width + px) * 4 + 3];
+                if (alpha > 10) {
+                  if (px < minX) minX = px;
+                  if (py < minY) minY = py;
+                  if (px > maxX) maxX = px;
+                  if (py > maxY) maxY = py;
+                }
+              }
+            }
+            if (maxX > minX && maxY > minY) {
+              const cropW = maxX - minX + 1;
+              const cropH = maxY - minY + 1;
+              const cropCanvas = document.createElement('canvas');
+              cropCanvas.width = cropW;
+              cropCanvas.height = cropH;
+              cropCanvas.getContext('2d').drawImage(
+                tCanvas,
+                minX, minY, cropW, cropH,
+                0, 0, cropW, cropH
+              );
+              return drawDrawable(cropCanvas, cropW, cropH);
+            }
+          } catch {}
+        }
+
+        // 3. Cek inline <svg> logo di header/sidebar/login
+        const svgSelectors = [
+          'svg[data-ros-logo]',
+          'header svg.ros-logo',
+          '#sidebarLogoSvg',
+          '#loginScreen svg.ros-logo'
+        ];
+        for (const sel of svgSelectors) {
+          const svgEl = document.querySelector(sel);
+          if (!svgEl) continue;
+          try {
+            const xml = new XMLSerializer().serializeToString(svgEl);
+            const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const svgImg = await _rptLoadImgSafe(url);
+            URL.revokeObjectURL(url);
+            if (svgImg) {
+              return drawDrawable(svgImg, svgImg.naturalWidth || 240, svgImg.naturalHeight || 90);
+            }
+          } catch {}
+        }
+
+        // 4. Fallback teks (hanya bila ketiga sumber logo webapp di atas tidak ada)
+        ctx.fillStyle = whitePill ? '#DC2626' : '#FFFFFF';
+        ctx.font = '900 42px Inter, -apple-system, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('ROS', x, y + maxH / 2 + 1);
+        ctx.textBaseline = 'alphabetic';
+        return Math.ceil(ctx.measureText('ROS').width);
+      }
+
+      async function exportPatientLogReportPng(recordsInput, options = {}) {
+        const records = Array.isArray(recordsInput) ? recordsInput : [];
+        const lang = options.lang || 'id'; // 'id' | 'en' | 'bilingual'
+        const isEn = lang === 'en';
+        const isBi = lang === 'bilingual';
+        const t = (idTxt, enTxt) => (isEn ? enTxt : (isBi ? `${idTxt} / ${enTxt}` : idTxt));
+        const translate = (val) => (typeof translateTextAuto === 'function' ? translateTextAuto(val, lang) : val);
+
+        try {
+          if (document.fonts && document.fonts.ready) await document.fonts.ready;
+        } catch {}
+
+        const eventName = String(options.eventName || records[0]?.eventName || '-').trim() || '-';
+        const venue = String(options.venue || records[0]?.venue || '-').trim() || '-';
+
+        // Waktu unduh laporan (saat tombol export ditekan)
+        const nowInfo = _rptFormatWibFromMs(Date.now(), lang);
+
+        // Cari waktu PERTAMA kali pasien diinput (Tanggal Sesi) & TERAKHIR kali diinput (bawah Pie Chart)
+        let firstInputMs = Infinity;
+        let lastInputMs = -Infinity;
+        records.forEach((rec) => {
+          const ms = _rptParseTimestampMs(rec?.timestampWib || rec?.createdAtIso || rec?.createdAt);
+          if (!isNaN(ms)) {
+            if (ms < firstInputMs) firstInputMs = ms;
+            if (ms > lastInputMs) lastInputMs = ms;
+          }
+        });
+        const hasValidInputTime = Number.isFinite(firstInputMs) && Number.isFinite(lastInputMs);
+
+        let sessionDateDisplay = nowInfo.dateShort;
+        if (hasValidInputTime) {
+          sessionDateDisplay = _rptFormatWibFromMs(firstInputMs, lang).dateShort;
+        } else if (options.sessionDate) {
+          const optMs = _rptParseTimestampMs(options.sessionDate);
+          if (!isNaN(optMs)) sessionDateDisplay = _rptFormatWibFromMs(optMs, lang).dateShort;
+        }
+
+        const lastInputDisplay = hasValidInputTime
+          ? _rptFormatWibFromMs(lastInputMs, lang).full
+          : '-';
+
+        const total = records.length;
+        const referredRecords = records.filter(_rptIsReferred);
+        const referredCount = referredRecords.length;
+        const completedCount = Math.max(0, total - referredCount);
+
+        let maleCount = 0;
+        let femaleCount = 0;
+        records.forEach((r) => {
+          if (_rptIsFemale(r.jenisKelamin)) femaleCount += 1;
+          else maleCount += 1;
+        });
+
+        const malePct = total ? (maleCount / total) * 100 : 0;
+        const femalePct = total ? (femaleCount / total) * 100 : 0;
+
+        const diagAll = _rptAggregateCounts(records, (r) => translate(r.jenisPenyakit || '-'));
+        const ticketAll = _rptAggregateCounts(records, (r) => r.kategoriTiket || (isEn ? 'Other' : 'Lainnya'));
+        const genderRows = isEn
+          ? [
+              { label: 'Male', qty: maleCount, color: '#22D3EE', txtColor: '#93C5FD' },
+              { label: 'Female', qty: femaleCount, color: '#FACC15', txtColor: '#FDE047' }
+            ]
+          : [
+              { label: isBi ? 'Laki-laki / Male' : 'Laki-laki', qty: maleCount, color: '#22D3EE', txtColor: '#93C5FD' },
+              { label: isBi ? 'Perempuan / Female' : 'Perempuan', qty: femaleCount, color: '#FACC15', txtColor: '#FDE047' }
+            ];
+
+        const topDiag = diagAll[0] || { label: '-', qty: 0 };
+        const topTicket = ticketAll[0] || { label: '-', qty: 0 };
+        const topDiagPct = total ? (topDiag.qty / total) * 100 : 0;
+        const topTicketPct = total ? (topTicket.qty / total) * 100 : 0;
+
+        // Tata letak kanvas landscape 1600px
+        const W = 1600;
+        const padX = 36;
+        const contentW = W - padX * 2; // 1528
+        const gap = 20;
+        const kpiW = (contentW - gap * 3) / 4; // 367
+        const colW = (contentW - gap * 2) / 3; // 496
+
+        const kpiY = 124;
+        const kpiH = 116;
+        const chartY = 262;
+        const chartH = 338;
+        const tableY = 622;
+        const tableH = 310;
+        const refY = 954;
+
+        const fontSans = "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        const fontMono = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+
+        // PASS 1: Hitung tinggi dinamis kartu rujukan agar tidak pernah terpotong
+        const mCtx = document.createElement('canvas').getContext('2d');
+        mCtx.font = `600 13px ${fontSans}`;
+        const refLinesLayout = [];
+        if (referredRecords.length > 0) {
+          const refGroups = new Map();
+          referredRecords.forEach((rec) => {
+            const dest = String(rec.rujukDestination || '').trim() || t('RS / Faskes Rujukan', 'Hospital / Referral Facility');
+            if (!refGroups.has(dest)) refGroups.set(dest, []);
+            refGroups.get(dest).push(rec);
+          });
+          refGroups.forEach((list, dest) => {
+            refLinesLayout.push({ isHeader: true, text: `• ${dest} (${list.length} ${t('pasien', 'patients')})` });
+            list.forEach((rec) => {
+              const jk = _rptIsFemale(rec.jenisKelamin) ? (isEn ? 'F' : 'P') : (isEn ? 'M' : 'L');
+              const umur = rec.umur ? `${rec.umur}` : '-';
+              const diag = translate(rec.jenisPenyakit || '-');
+              const timeRujuk = rec.rujukTimeWib ? ` • ${rec.rujukTimeWib}` : '';
+              const detail = `- ${rec.namaPenonton || '-'} (${umur}/${jk}) • ${diag}${timeRujuk}`;
+              _rptWrapLines(mCtx, detail, contentW - 64, 2).forEach((ln) => {
+                refLinesLayout.push({ isHeader: false, text: ln });
+              });
+            });
+          });
+        }
+
+        const refBodyH = referredRecords.length === 0
+          ? 34
+          : refLinesLayout.reduce((acc, row) => acc + (row.isHeader ? 24 : 20), 8);
+        const refH = Math.max(104, 68 + refBodyH + 18);
+        const footerY = refY + refH + 28;
+        const H = footerY + 22;
+
+        // PASS 2: Gambar kanvas utama
+        const canvas = document.createElement('canvas');
+        canvas.width = W;
+        canvas.height = H;
+        const ctx = canvas.getContext('2d');
+
+        // Background gradient navy gelap
+        const bg = ctx.createLinearGradient(0, 0, W, H);
+        bg.addColorStop(0, '#0D183D');
+        bg.addColorStop(0.45, '#132458');
+        bg.addColorStop(1, '#0C1739');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H);
+
+        const glow = ctx.createRadialGradient(W * 0.5, H * 0.12, 80, W * 0.5, H * 0.12, 920);
+        glow.addColorStop(0, 'rgba(59, 130, 246, 0.22)');
+        glow.addColorStop(1, 'rgba(13, 24, 61, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, W, H);
+
+        // ===================================================================
+        // HEADER (LOGO WEBAPP LANGSUNG + JUDUL + SUBTITLE + WAKTU UNDUH)
+        // ===================================================================
+        const logoW = await _rptDrawWebappLogo(ctx, padX, 24, 190, 62, options.logoSrc, Boolean(options.logoWhiteBg));
+        const titleX = padX + logoW + 22;
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `900 35px ${fontSans}`;
+        ctx.fillText(t('LOG PASIEN', 'PATIENT LOG REPORT'), titleX, 60);
+
+        const unitHeader = isEn ? 'Patients' : 'Penonton';
+        const subText = `${t('Event', 'Event')}: ${eventName}  |  Venue: ${venue}  |  ${t('Tanggal Sesi', 'Session Date')}: ${sessionDateDisplay}  |  ${t('Total Ditangani', 'Total Treated')}: ${total} ${unitHeader}`;
+        ctx.fillStyle = '#E2E8F0';
+        ctx.font = `600 14px ${fontSans}`;
+        ctx.fillText(_rptTruncate(ctx, subText, W - padX - 310 - titleX), titleX, 88);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#7DD3FC';
+        ctx.font = `800 11px ${fontSans}`;
+        ctx.fillText(t('WAKTU UNDUH LAPORAN', 'REPORT DOWNLOAD TIME'), W - padX, 46);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `800 20px ${fontMono}`;
+        ctx.fillText(nowInfo.full, W - padX, 74);
+        ctx.textAlign = 'left';
+
+        // ===================================================================
+        // BARIS 1: 4 KARTU KPI PUTIH
+        // ===================================================================
+        const kpiCards = [
+          {
+            label: t('TOTAL PENONTON DITANGANI', 'TOTAL PATIENTS TREATED'),
+            value: `${total} ${unitHeader}`,
+            sub: `${t('Selesai di Posko', 'Completed On-Site')}: ${completedCount} • ${t('Dirujuk', 'Referred')}: ${referredCount}`,
+            size: 29
+          },
+          {
+            label: t('JENIS KELAMIN PENONTON', 'PATIENT GENDER DISTRIBUTION'),
+            value: isEn
+              ? `${malePct.toFixed(1)}% M / ${femalePct.toFixed(1)}% F`
+              : `${malePct.toFixed(1)}% L / ${femalePct.toFixed(1)}% P`,
+            sub: isEn
+              ? `${maleCount} Male • ${femaleCount} Female`
+              : `${maleCount} Laki-laki • ${femaleCount} Perempuan`,
+            size: 27
+          },
+          {
+            label: t('DIAGNOSIS TERTINGGI', 'TOP DIAGNOSIS'),
+            value: topDiag.label,
+            sub: `${topDiag.qty} ${t('kasus', 'cases')} (${topDiagPct.toFixed(1)}%)`,
+            size: 25
+          },
+          {
+            label: t('KATEGORI TIKET TERTINGGI', 'TOP TICKET CATEGORY'),
+            value: topTicket.label,
+            sub: `${topTicket.qty} ${t('penonton', 'patients')} (${topTicketPct.toFixed(1)}%)`,
+            size: 26
+          }
+        ];
+
+        kpiCards.forEach((card, idx) => {
+          const cx = padX + idx * (kpiW + gap);
+          ctx.save();
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+          ctx.shadowBlur = 16;
+          ctx.shadowOffsetY = 6;
+          _rptRoundRect(ctx, cx, kpiY, kpiW, kpiH, 16);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fill();
+          ctx.restore();
+
+          ctx.fillStyle = '#475569';
+          ctx.font = `800 11px ${fontSans}`;
+          ctx.fillText(_rptTruncate(ctx, card.label, kpiW - 44), cx + 22, kpiY + 30);
+
+          ctx.fillStyle = '#0F172A';
+          ctx.font = `900 ${card.size}px ${fontSans}`;
+          ctx.fillText(_rptTruncate(ctx, card.value, kpiW - 44), cx + 22, kpiY + 70);
+
+          ctx.fillStyle = '#475569';
+          ctx.font = `600 13px ${fontSans}`;
+          ctx.fillText(_rptTruncate(ctx, card.sub, kpiW - 44), cx + 22, kpiY + 96);
+        });
+
+        const drawGlassCard = (x, y, w, h, borderColor = 'rgba(125, 185, 255, 0.65)') => {
+          _rptRoundRect(ctx, x, y, w, h, 16);
+          ctx.fillStyle = 'rgba(10, 20, 52, 0.58)';
+          ctx.fill();
+          ctx.strokeStyle = borderColor;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        };
+
+        // ===================================================================
+        // BARIS 2: 3 KARTU GRAFIK ANALITIK
+        // ===================================================================
+        // 2A. PIE CHART PENUH (BUKAN DONUT) - Analitik Diagnosis (%)
+        const c0X = padX;
+        drawGlassCard(c0X, chartY, colW, chartH);
+        ctx.fillStyle = '#67E8F9';
+        ctx.font = `800 13px ${fontSans}`;
+        ctx.fillText(t('ANALITIK DIAGNOSIS (%)', 'DIAGNOSIS ANALYTICS (%)'), c0X + 24, chartY + 32);
+
+        const pieCx = c0X + colW / 2;
+        const pieCy = chartY + 158;
+        const pieR = 92;
+
+        if (total === 0 || diagAll.length === 0) {
+          ctx.beginPath();
+          ctx.arc(pieCx, pieCy, pieR, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.18)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        } else if (diagAll.length === 1) {
+          const color = _RPT_PALETTE[0];
+          ctx.beginPath();
+          ctx.arc(pieCx, pieCy, pieR, 0, Math.PI * 2);
+          ctx.fillStyle = color;
+          ctx.fill();
+          ctx.strokeStyle = '#09112E';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          ctx.fillStyle = _rptIsBrightColor(color) ? '#0B122E' : '#FFFFFF';
+          ctx.font = `900 15px ${fontSans}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('100%', pieCx, pieCy);
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+        } else {
+          let startAngle = -Math.PI / 2;
+          const labelQueue = [];
+
+          diagAll.forEach((slice, idx) => {
+            const sweep = (slice.qty / total) * Math.PI * 2;
+            const endAngle = startAngle + sweep;
+            const color = _RPT_PALETTE[idx % _RPT_PALETTE.length];
+
+            ctx.beginPath();
+            ctx.moveTo(pieCx, pieCy);
+            ctx.arc(pieCx, pieCy, pieR, startAngle, endAngle);
+            ctx.closePath();
+            ctx.fillStyle = color;
+            ctx.fill();
+            ctx.strokeStyle = '#09112E';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            const pct = (slice.qty / total) * 100;
+            if (pct >= 8) {
+              const midAngle = startAngle + sweep / 2;
+              const labelR = pieR * 0.63;
+              labelQueue.push({
+                x: pieCx + Math.cos(midAngle) * labelR,
+                y: pieCy + Math.sin(midAngle) * labelR,
+                text: `${Math.round(Number(pct.toFixed(1)))}%`,
+                color: _rptIsBrightColor(color) ? '#0B122E' : '#FFFFFF'
+              });
+            }
+            startAngle = endAngle;
+          });
+
+          // Gambar label di atas setelah semua irisan selesai agar tidak terpotong garis batas
+          ctx.font = `900 12px ${fontSans}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          labelQueue.forEach((lbl) => {
+            ctx.fillStyle = lbl.color;
+            ctx.fillText(lbl.text, lbl.x, lbl.y);
+          });
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+        }
+
+        // Teks & Waktu TERAKHIR input pasien di bawah pie chart
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `800 16px ${fontSans}`;
+        ctx.fillText(`${total} ${t('Pasien', 'Patients')}`, pieCx, chartY + 286);
+        ctx.fillStyle = '#7DD3FC';
+        ctx.font = `700 12.5px ${fontMono}`;
+        ctx.fillText(lastInputDisplay, pieCx, chartY + 312);
+        ctx.textAlign = 'left';
+
+        // 2B. Vertical Bar Chart Ticket Category Analytics (%)
+        const c1X = padX + colW + gap;
+        drawGlassCard(c1X, chartY, colW, chartH);
+        ctx.fillStyle = '#67E8F9';
+        ctx.font = `800 13px ${fontSans}`;
+        ctx.fillText(t('ANALITIK KATEGORI TIKET (%)', 'TICKET CATEGORY ANALYTICS (%)'), c1X + 24, chartY + 32);
+
+        const topTickets5 = ticketAll.slice(0, 5);
+        if (!topTickets5.length) {
+          ctx.fillStyle = '#94A3B8';
+          ctx.font = `600 13px ${fontSans}`;
+          ctx.textAlign = 'center';
+          ctx.fillText(t('Belum ada data tiket', 'No ticket data yet'), c1X + colW / 2, chartY + 185);
+          ctx.textAlign = 'left';
+        } else {
+          const barW = 54;
+          const barGap = 24;
+          const groupW = topTickets5.length * barW + (topTickets5.length - 1) * barGap;
+          const startX = c1X + (colW - groupW) / 2;
+          const baseY = chartY + 272;
+          const maxBarH = 172;
+          const maxQty = Math.max(1, ...topTickets5.map((x) => x.qty));
+
+          topTickets5.forEach((item, idx) => {
+            const bx = startX + idx * (barW + barGap);
+            const pct = total ? (item.qty / total) * 100 : 0;
+            const barH = item.qty > 0 ? Math.max(22, Math.round((item.qty / maxQty) * maxBarH)) : 4;
+            const by = baseY - barH;
+            const color = _RPT_PALETTE[idx % _RPT_PALETTE.length];
+
+            _rptRoundRect(ctx, bx, by, barW, barH, 10);
+            ctx.fillStyle = color;
+            ctx.fill();
+
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = `800 12px ${fontSans}`;
+            ctx.fillText(`${item.qty} (${Math.round(Number(pct.toFixed(1)))}%)`, bx + barW / 2, by - 11);
+
+            ctx.font = `700 12.5px ${fontSans}`;
+            ctx.fillText(_rptTruncate(ctx, item.label, barW + 18), bx + barW / 2, chartY + 302);
+          });
+          ctx.textAlign = 'left';
+        }
+
+        // 2C. Horizontal Bars Patient Gender (%)
+        const c2X = padX + (colW + gap) * 2;
+        drawGlassCard(c2X, chartY, colW, chartH);
+        ctx.fillStyle = '#67E8F9';
+        ctx.font = `800 13px ${fontSans}`;
+        ctx.fillText(t('JENIS KELAMIN PENONTON (%)', 'PATIENT GENDER (%)'), c2X + 24, chartY + 32);
+
+        const gBarW = colW - 48;
+        const gBarH = 18;
+        let gCumQty = 0;
+        genderRows.forEach((g, idx) => {
+          gCumQty += g.qty;
+          const pct = total ? (g.qty / total) * 100 : 0;
+          const cumPct = total ? (gCumQty / total) * 100 : 0;
+          const gy = chartY + 104 + idx * 94;
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = `800 14px ${fontSans}`;
+          ctx.fillText(g.label, c2X + 24, gy);
+
+          ctx.textAlign = 'right';
+          ctx.fillStyle = g.txtColor;
+          ctx.font = `700 13px ${fontMono}`;
+          const cumLbl = isEn ? 'Cum' : 'Kum';
+          ctx.fillText(`${g.qty} (${pct.toFixed(1)}% | ${cumLbl} ${cumPct.toFixed(1)}%)`, c2X + colW - 24, gy);
+          ctx.textAlign = 'left';
+
+          _rptRoundRect(ctx, c2X + 24, gy + 14, gBarW, gBarH, 9);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+          ctx.fill();
+
+          const fillW = pct > 0 ? Math.max(18, (pct / 100) * gBarW) : 0;
+          if (fillW > 0) {
+            _rptRoundRect(ctx, c2X + 24, gy + 14, fillW, gBarH, 9);
+            ctx.fillStyle = g.color;
+            ctx.fill();
+          }
+        });
+
+        // ===================================================================
+        // BARIS 3: 3 TABEL PERSENTASE & KUMULATIF
+        // ===================================================================
+        const drawCumulativeTableCard = (cardX, titleText, rowsData) => {
+          drawGlassCard(cardX, tableY, colW, tableH);
+
+          ctx.fillStyle = '#67E8F9';
+          ctx.font = `800 13px ${fontSans}`;
+          ctx.fillText(titleText, cardX + 22, tableY + 30);
+
+          const xCat = cardX + 22;
+          const xQty = cardX + 306;
+          const xPct = cardX + 382;
+          const xCum = cardX + colW - 22;
+
+          ctx.fillStyle = '#CBD5E1';
+          ctx.font = `700 12.5px ${fontSans}`;
+          ctx.fillText(t('Kategori', 'Category'), xCat, tableY + 56);
+          ctx.textAlign = 'right';
+          ctx.fillText(t('Jml', 'Qty'), xQty, tableY + 56);
+          ctx.fillText(t('Persen', 'Percent'), xPct, tableY + 56);
+          ctx.fillText(t('Kumulatif', 'Cumulative'), xCum, tableY + 56);
+          ctx.textAlign = 'left';
+
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(xCat, tableY + 68);
+          ctx.lineTo(xCum, tableY + 68);
+          ctx.stroke();
+
+          let running = 0;
+          rowsData.slice(0, 6).forEach((item, idx) => {
+            running += item.qty;
+            const pct = total ? (item.qty / total) * 100 : 0;
+            const cumPct = total ? (running / total) * 100 : 0;
+            const ry = tableY + 94 + idx * 28;
+
+            ctx.fillStyle = '#F1F5F9';
+            ctx.font = `700 12.5px ${fontSans}`;
+            ctx.fillText(_rptTruncate(ctx, `${idx + 1}. ${item.label}`, 236), xCat, ry);
+
+            ctx.textAlign = 'right';
+            ctx.font = `800 12.5px ${fontMono}`;
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillText(String(item.qty), xQty, ry);
+            ctx.fillStyle = '#38BDF8';
+            ctx.fillText(`${pct.toFixed(1)}%`, xPct, ry);
+            ctx.fillStyle = '#7DD3FC';
+            ctx.fillText(`${cumPct.toFixed(1)}%`, xCum, ry);
+            ctx.textAlign = 'left';
+          });
+
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.30)';
+          ctx.beginPath();
+          ctx.moveTo(xCat, tableY + 258);
+          ctx.lineTo(xCum, tableY + 258);
+          ctx.stroke();
+
+          const footY = tableY + 285;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = `900 13px ${fontSans}`;
+          ctx.fillText(t('TOTAL PENONTON', 'TOTAL PATIENTS'), xCat, footY);
+
+          ctx.textAlign = 'right';
+          ctx.font = `900 13px ${fontMono}`;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillText(String(total), xQty, footY);
+          ctx.fillStyle = '#38BDF8';
+          ctx.fillText(total ? '100.0%' : '0.0%', xPct, footY);
+          ctx.fillStyle = '#7DD3FC';
+          ctx.fillText(total ? '100.0%' : '0.0%', xCum, footY);
+          ctx.textAlign = 'left';
+        };
+
+        drawCumulativeTableCard(
+          c0X,
+          t('TABEL PERSENTASE & KUMULATIF DIAGNOSIS', 'DIAGNOSIS PERCENTAGE & CUMULATIVE TABLE'),
+          diagAll
+        );
+        drawCumulativeTableCard(
+          c1X,
+          t('TABEL PERSENTASE & KUMULATIF TIKET', 'TICKET PERCENTAGE & CUMULATIVE TABLE'),
+          ticketAll
+        );
+        drawCumulativeTableCard(
+          c2X,
+          t('TABEL PERSENTASE & KUMULATIF GENDER', 'GENDER PERCENTAGE & CUMULATIVE TABLE'),
+          genderRows
+        );
+
+        // ===================================================================
+        // BARIS 4: RINGKASAN PASIEN DIRUJUK & TUJUAN
+        // ===================================================================
+        drawGlassCard(padX, refY, contentW, refH, 'rgba(244, 114, 182, 0.65)');
+
+        ctx.fillStyle = '#FDA4AF';
+        ctx.font = `800 13px ${fontSans}`;
+        ctx.fillText(
+          t('RINGKASAN PASIEN DIRUJUK & TUJUAN', 'REFERRED PATIENTS & DESTINATIONS SUMMARY'),
+          padX + 24,
+          refY + 34
+        );
+
+        const refPct = total ? (referredCount / total) * 100 : 0;
+        const badgeText = `${t('TOTAL DIRUJUK', 'TOTAL REFERRED')}: ${referredCount} ${t('PASIEN', 'PATIENTS')} (${refPct.toFixed(1)}%)`;
+        ctx.font = `800 12px ${fontMono}`;
+        const badgeW = Math.ceil(ctx.measureText(badgeText).width) + 28;
+        const badgeX = W - padX - 24 - badgeW;
+        _rptRoundRect(ctx, badgeX, refY + 14, badgeW, 30, 15);
+        ctx.fillStyle = 'rgba(244, 114, 182, 0.14)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(244, 114, 182, 0.85)';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.fillText(badgeText, badgeX + badgeW / 2, refY + 33);
+        ctx.textAlign = 'left';
+
+        if (referredRecords.length === 0) {
+          ctx.fillStyle = '#CBD5E1';
+          ctx.font = `600 13.5px ${fontSans}`;
+          ctx.fillText(
+            t('Tidak ada pasien yang dirujuk pada event / filter ini.', 'No patients were referred for this event / filter.'),
+            padX + 24,
+            refY + 76
+          );
+        } else {
+          let curRefY = refY + 68;
+          refLinesLayout.forEach((row) => {
+            if (row.isHeader) {
+              ctx.fillStyle = '#FBCFE8';
+              ctx.font = `800 13.5px ${fontSans}`;
+              ctx.fillText(row.text, padX + 24, curRefY);
+              curRefY += 24;
+            } else {
+              ctx.fillStyle = '#E2E8F0';
+              ctx.font = `600 13px ${fontSans}`;
+              ctx.fillText(row.text, padX + 38, curRefY);
+              curRefY += 20;
+            }
+          });
+        }
+
+        // ===================================================================
+        // FOOTER
+        // ===================================================================
+        ctx.fillStyle = '#94A3B8';
+        ctx.font = `600 12px ${fontSans}`;
+        ctx.fillText(`ROS Medical Event Data • ${nowInfo.full}`, padX, footerY);
+
+        // Unduh PNG (nama file mengikuti format ID/EN referensi)
+        const safeEvent = eventName.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Event';
+        const safeVenue = venue.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Venue';
+        const filename = isEn
+          ? `ROS-Patient-Report-EN-${safeEvent}-${safeVenue}-${nowInfo.isoDate}.png`
+          : (isBi
+              ? `ROS-Laporan-Statistik-BI-${safeEvent}-${safeVenue}-${nowInfo.isoDate}.png`
+              : `ROS-Laporan-Statistik-${safeEvent}-${safeVenue}-${nowInfo.isoDate}.png`);
+
+        await new Promise((resolve) => {
+          if (typeof canvas.toBlob === 'function') {
+            canvas.toBlob((blob) => {
+              if (!blob) {
+                const link = document.createElement('a');
+                link.download = filename;
+                link.href = canvas.toDataURL('image/png');
+                link.click();
+                return resolve();
+              }
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement('a');
+              link.download = filename;
+              link.href = url;
+              document.body.appendChild(link);
+              link.click();
+              link.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 4000);
+              resolve();
+            }, 'image/png');
+          } else {
+            const link = document.createElement('a');
+            link.download = filename;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+            resolve();
+          }
+        });
       }
 
       // =========================================================================
