@@ -6658,6 +6658,340 @@
           renderMedicalLogViews();
         });
 
+        // Delegasi klik global untuk pagination, quick-fill, suggestion, photocard, aksi tabel & modal
+        document.addEventListener('click', async (e) => {
+          // Pagination Log Pasien (HANYA via klik — tidak berpindah saat scroll/swipe)
+          const logPageBtn = e.target.closest('[data-log-page]');
+          if (logPageBtn) {
+            if (logPageBtn.disabled) return;
+            const targetPage = parseInt(logPageBtn.dataset.logPage, 10);
+            if (Number.isFinite(targetPage) && targetPage >= 1 && targetPage !== logCurrentPage) {
+              logCurrentPage = targetPage;
+              renderMedicalLogViews();
+              document.getElementById('medicalLogSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+            return;
+          }
+
+          // Pagination Log Pasien Rujukan (via klik)
+          const rujukPageBtn = e.target.closest('[data-rujuk-page]');
+          if (rujukPageBtn) {
+            if (rujukPageBtn.disabled) return;
+            const targetPage = parseInt(rujukPageBtn.dataset.rujukPage, 10);
+            if (Number.isFinite(targetPage) && targetPage >= 1 && targetPage !== rujukCurrentPage) {
+              rujukCurrentPage = targetPage;
+              renderReferredLogViews();
+              document.getElementById('referredLogSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+            return;
+          }
+
+          // Tombol Quick-Fill (Tiket, Diagnosis, Mekanisme, Treatment, Catatan)
+          const fillBtn = e.target.closest('[data-fill-target]');
+          if (fillBtn) {
+            const targetEl = document.getElementById(fillBtn.dataset.fillTarget);
+            const val = fillBtn.dataset.fillValue || '';
+            const mode = fillBtn.dataset.fillMode || 'replace';
+            if (targetEl) {
+              if (mode === 'append') {
+                const cur = targetEl.value.trim();
+                if (!cur) targetEl.value = val;
+                else if (!cur.toLowerCase().includes(val.toLowerCase())) targetEl.value = `${cur}, ${val}`;
+              } else {
+                targetEl.value = val;
+              }
+              targetEl.dispatchEvent(new Event('input', { bubbles: true }));
+              targetEl.focus();
+            }
+            return;
+          }
+
+          // Pilih saran Diagnosis ICD-10 (form utama)
+          const pickIllBtn = e.target.closest('[data-pick-illness]');
+          if (pickIllBtn) {
+            const inp = document.getElementById('jenisPenyakitInput');
+            if (inp) inp.value = pickIllBtn.dataset.pickIllness || '';
+            document.getElementById('illnessSuggestionBox')?.classList.add('hidden');
+            return;
+          }
+
+          // Pilih saran Diagnosis ICD-10 (modal edit)
+          const pickEditIllBtn = e.target.closest('[data-pick-edit-illness]');
+          if (pickEditIllBtn) {
+            const inp = document.getElementById('editJenisPenyakit');
+            if (inp) inp.value = pickEditIllBtn.dataset.pickEditIllness || '';
+            document.getElementById('editIllnessSuggestionBox')?.classList.add('hidden');
+            return;
+          }
+
+          // Pilih saran Obat (form utama)
+          const pickDrugBtn = e.target.closest('[data-pick-drug]');
+          if (pickDrugBtn) {
+            const inp = document.getElementById('namaObatInput');
+            if (inp) inp.value = pickDrugBtn.dataset.pickDrug || '';
+            updateDrugUnitBadge('namaObatInput', 'jumlahObatUnitBadge');
+            document.getElementById('drugSuggestionBox')?.classList.add('hidden');
+            return;
+          }
+
+          // Tab Panduan Penulisan
+          const guideTabBtn = e.target.closest('[data-guide-tab]');
+          if (guideTabBtn) {
+            activeGuideTab = guideTabBtn.dataset.guideTab || 'ALL';
+            document.querySelectorAll('[data-guide-tab]').forEach((b) => {
+              b.className = b.dataset.guideTab === activeGuideTab
+                ? 'btn-ros-primary px-3 py-2 text-[11px] uppercase'
+                : 'btn-ros-outline px-3 py-2 text-[11px] uppercase';
+            });
+            renderWritingGuideList();
+            return;
+          }
+
+          // Pilih istilah dari Panduan Penulisan
+          const pickGuideIllBtn = e.target.closest('[data-pick-guide-illness]');
+          if (pickGuideIllBtn) {
+            const val = pickGuideIllBtn.dataset.pickGuideIllness || '';
+            const editModalOpen = !document.getElementById('editRecordModal')?.classList.contains('hidden');
+            const target = document.getElementById(editModalOpen ? 'editJenisPenyakit' : 'jenisPenyakitInput');
+            if (target) target.value = val;
+            closeModalById('writingGuideModal');
+            showToast('Diagnosis dimasukkan ke form.', 'info');
+            return;
+          }
+
+          const pickGuideTreatBtn = e.target.closest('[data-pick-guide-treatment]');
+          if (pickGuideTreatBtn) {
+            const val = pickGuideTreatBtn.dataset.pickGuideTreatment || '';
+            const editModalOpen = !document.getElementById('editRecordModal')?.classList.contains('hidden');
+            const target = document.getElementById(editModalOpen ? 'editTreatment' : 'treatmentInput');
+            if (target) {
+              const cur = target.value.trim();
+              if (!cur) target.value = val;
+              else if (!cur.toLowerCase().includes(val.toLowerCase())) target.value = `${cur}, ${val}`;
+            }
+            closeModalById('writingGuideModal');
+            showToast('Treatment ditambahkan ke form.', 'info');
+            return;
+          }
+
+          // Toggle Photocard di tabel Log Pasien
+          const toggleCardBtn = e.target.closest('[data-toggle-photocard]');
+          if (toggleCardBtn) {
+            const recId = toggleCardBtn.dataset.togglePhotocard;
+            if (allPhotocardsExpanded) {
+              getFilteredLogRecords().forEach((r) => expandedPhotocardIds.add(r.id));
+              allPhotocardsExpanded = false;
+              expandedPhotocardIds.delete(recId);
+              const allBtn = document.getElementById('toggleAllPhotocardsBtn');
+              if (allBtn) allBtn.textContent = 'Buka Semua Photocard';
+            } else if (expandedPhotocardIds.has(recId)) {
+              expandedPhotocardIds.delete(recId);
+            } else {
+              expandedPhotocardIds.add(recId);
+            }
+            renderMedicalLogViews();
+            return;
+          }
+
+          // Toggle Photocard di Log Pasien Rujukan
+          const toggleRujukCardBtn = e.target.closest('[data-toggle-rujuk-photocard]');
+          if (toggleRujukCardBtn) {
+            const recId = toggleRujukCardBtn.dataset.toggleRujukPhotocard;
+            if (expandedRujukPhotocardIds.has(recId)) expandedRujukPhotocardIds.delete(recId);
+            else expandedRujukPhotocardIds.add(recId);
+            renderReferredLogViews();
+            return;
+          }
+
+          // Switch Posko (ROS00)
+          const switchPoskoBtn = e.target.closest('[data-switch-posko-idx]');
+          if (switchPoskoBtn) {
+            pendingSwitchPoskoIdx = Number(switchPoskoBtn.dataset.switchPoskoIdx);
+            const cfg = activatedEventConfigs[pendingSwitchPoskoIdx];
+            if (!cfg) return;
+            const nextPhase = cfg.activePoskoPhase === 'after' ? 'BEFORE' : 'AFTER';
+            document.getElementById('switchPoskoModalDesc').textContent = `Alihkan "${cfg.eventName}" (${cfg.venue}) ke POSKO ${nextPhase}?`;
+            document.getElementById('switchPoskoPasswordInput').value = '';
+            document.getElementById('switchPoskoPasswordError')?.classList.add('hidden');
+            openModalById('confirmSwitchPoskoModal');
+            return;
+          }
+
+          // Nonaktifkan Event (ROS00)
+          const deactBtn = e.target.closest('[data-deactivate-idx]');
+          if (deactBtn) {
+            pendingDeactivateEventIdx = Number(deactBtn.dataset.deactivateIdx);
+            const cfg = activatedEventConfigs[pendingDeactivateEventIdx];
+            if (!cfg) return;
+            document.getElementById('deactivateEventModalDesc').textContent = `Nonaktifkan event "${cfg.eventName}" (${cfg.venue}) dari daftar aktif?`;
+            document.getElementById('deactivateEventPasswordInput').value = '';
+            document.getElementById('deactivateEventPasswordError')?.classList.add('hidden');
+            openModalById('confirmDeactivateEventModal');
+            return;
+          }
+
+          // Kick Device (ROS00)
+          const kickBtn = e.target.closest('[data-kick-username]');
+          if (kickBtn) {
+            pendingKickUsername = kickBtn.dataset.kickUsername;
+            pendingKickDeviceId = kickBtn.dataset.kickDevice || '';
+            document.getElementById('kickDeviceModalDesc').textContent = `Keluarkan perangkat petugas ${pendingKickUsername}?`;
+            document.getElementById('kickDevicePasswordInput').value = '';
+            document.getElementById('kickDevicePasswordError')?.classList.add('hidden');
+            openModalById('confirmKickDeviceModal');
+            return;
+          }
+
+          // Hapus Kode ICD-10 Custom (ROS00)
+          const delIcdBtn = e.target.closest('[data-delete-icd-idx]');
+          if (delIcdBtn) {
+            pendingDeleteIcdIdx = Number(delIcdBtn.dataset.deleteIcdIdx);
+            const entry = customIcdEntries[pendingDeleteIcdIdx];
+            if (!entry) return;
+            document.getElementById('deleteIcdModalDesc').textContent = `Hapus kode [${entry.code}] ${entry.label} dari direktori?`;
+            document.getElementById('deleteIcdPasswordInput').value = '';
+            document.getElementById('deleteIcdPasswordError')?.classList.add('hidden');
+            openModalById('confirmDeleteIcdModal');
+            return;
+          }
+
+          // Rujuk Pasien
+          const openRujukBtn = e.target.closest('[data-open-rujuk]');
+          if (openRujukBtn) {
+            const rec = medicalRecords.find((r) => r.id === openRujukBtn.dataset.openRujuk);
+            if (!rec) return;
+            pendingRujukRecordId = rec.id;
+            document.getElementById('rujukModalPatientDesc').textContent = `Pasien: ${rec.namaPenonton || rec.id} (${rec.jenisPenyakit || '-'})`;
+            document.getElementById('rujukDestinationInput').value = rec.rujukDestination || '';
+            document.getElementById('rujukPasswordInput').value = '';
+            document.getElementById('rujukPasswordError')?.classList.add('hidden');
+            openModalById('confirmRujukModal');
+            return;
+          }
+
+          // Add-on TTV (Evaluasi Ulang)
+          const openTtvBtn = e.target.closest('[data-open-addon-ttv]');
+          if (openTtvBtn) {
+            const rec = medicalRecords.find((r) => r.id === openTtvBtn.dataset.openAddonTtv);
+            if (!rec) return;
+            pendingAddOnTtvRecordId = rec.id;
+            document.getElementById('addOnTtvPatientDesc').textContent = `${rec.namaPenonton || rec.id} • ${rec.id}`;
+            document.getElementById('addOnTtvForm')?.reset();
+            openModalById('addOnTtvModal');
+            return;
+          }
+
+          // Edit Data Pasien (ROS00)
+          const editBtn = e.target.closest('[data-edit-record]');
+          if (editBtn) {
+            if (currentAuthSession?.username !== 'ROS00') return;
+            const rec = medicalRecords.find((r) => r.id === editBtn.dataset.editRecord);
+            if (rec) populateEditRecordModal(rec);
+            return;
+          }
+
+          // Hapus Data Pasien (ROS00)
+          const delBtn = e.target.closest('[data-delete-record]');
+          if (delBtn) {
+            if (currentAuthSession?.username !== 'ROS00') return;
+            const rec = medicalRecords.find((r) => r.id === delBtn.dataset.deleteRecord);
+            if (!rec) return;
+            pendingDeleteRecordId = rec.id;
+            document.getElementById('deleteModalDesc').textContent = `Hapus permanen data "${rec.namaPenonton || rec.id}" (${rec.id})?`;
+            openModalById('confirmDeleteModal');
+            return;
+          }
+
+          // Preview Foto Lightbox
+          const prevImg = e.target.closest('[data-preview-photo-record]');
+          if (prevImg) {
+            openPhotoLightbox(prevImg.dataset.previewPhotoRecord, Number(prevImg.dataset.photoIdx) || 0);
+            return;
+          }
+
+          // Hapus Foto Kejadian
+          const delPhotoBtn = e.target.closest('[data-delete-photo-record]');
+          if (delPhotoBtn) {
+            const rec = medicalRecords.find((r) => r.id === delPhotoBtn.dataset.deletePhotoRecord);
+            if (!rec) return;
+            const idx = Number(delPhotoBtn.dataset.photoIdx);
+            const photos = [...getRecordPhotoUrls(rec)];
+            if (idx < 0 || idx >= photos.length) return;
+            photos.splice(idx, 1);
+            rec.photoDataUrls = photos;
+            delete rec.photoDataUrl;
+            saveLocalState();
+            postToGas({ action: 'update_patient_record', record: rec });
+            renderMedicalLogViews();
+            renderReferredLogViews();
+            showToast('Foto kejadian dihapus.', 'warning');
+            return;
+          }
+
+          // Download Photocard PNG
+          const dlCardBtn = e.target.closest('[data-download-photocard]');
+          if (dlCardBtn) {
+            const rec = medicalRecords.find((r) => r.id === dlCardBtn.dataset.downloadPhotocard);
+            if (!rec) return;
+            const sel = document.querySelector(`[data-photocard-lang="${rec.id}"]`);
+            const lang = sel ? sel.value : 'id';
+            if (lang === 'both') {
+              await exportPhotocardPng(rec, 'id');
+              setTimeout(() => { exportPhotocardPng(rec, 'en'); }, 350);
+              showToast('Mengunduh 2 Photocard PNG (ID & EN)...', 'success');
+            } else {
+              await exportPhotocardPng(rec, lang);
+              showToast('Photocard PNG berhasil diunduh.', 'success');
+            }
+          }
+        });
+
+        // Upload Foto Kejadian pada Photocard
+        document.addEventListener('change', async (e) => {
+          const fileInput = e.target.closest('[data-upload-photo-record]');
+          if (!fileInput) return;
+          const rec = medicalRecords.find((r) => r.id === fileInput.dataset.uploadPhotoRecord);
+          const files = [...(fileInput.files || [])];
+          if (!rec || !files.length) return;
+
+          const existing = [...getRecordPhotoUrls(rec)];
+          const remainSlots = MAX_PHOTOCARD_PHOTOS - existing.length;
+          if (remainSlots <= 0) {
+            showToast(`Maksimal ${MAX_PHOTOCARD_PHOTOS} foto per pasien.`, 'warning');
+            fileInput.value = '';
+            return;
+          }
+
+          const toProcess = files.slice(0, remainSlots);
+          let estBytes = existing.reduce((sum, u) => sum + Math.ceil((String(u).length * 3) / 4), 0);
+          let addedCount = 0;
+
+          for (const file of toProcess) {
+            if (!file.type.startsWith('image/')) continue;
+            const dataUrl = await compressImageFileForPhotocard(file);
+            if (!dataUrl) continue;
+            const itemBytes = Math.ceil((dataUrl.length * 3) / 4);
+            if (estBytes + itemBytes > MAX_PHOTOCARD_TOTAL_BYTES) {
+              showToast('Ukuran total foto melewati batas 10 MB.', 'warning');
+              break;
+            }
+            existing.push(dataUrl);
+            estBytes += itemBytes;
+            addedCount += 1;
+          }
+
+          if (addedCount > 0) {
+            rec.photoDataUrls = existing;
+            delete rec.photoDataUrl;
+            saveLocalState();
+            postToGas({ action: 'update_patient_record', record: rec });
+            renderMedicalLogViews();
+            renderReferredLogViews();
+            showToast(`${addedCount} foto berhasil ditambahkan.`, 'success');
+          }
+          fileInput.value = '';
+        });
+
         // Modal Panduan Penulisan
         document.getElementById('openWritingGuideFromFormBtn')?.addEventListener('click', () => {
           renderWritingGuideList();
@@ -6665,23 +6999,15 @@
         });
         document.getElementById('closeWritingGuideBtn')?.addEventListener('click', () => closeModalById('writingGuideModal'));
         document.getElementById('writingGuideSearchInput')?.addEventListener('input', renderWritingGuideList);
-        document.querySelectorAll('[data-guide-tab]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            activeGuideTab = btn.dataset.guideTab;
-            document.querySelectorAll('[data-guide-tab]').forEach((b) => {
-              b.className = b === btn ? 'btn-ros-primary px-3 py-2 text-[11px] uppercase' : 'btn-ros-outline px-3 py-2 text-[11px] uppercase';
-            });
-            renderWritingGuideList();
-          });
-        });
 
-        // Modal Rujuk
+        // Modal Rujuk Pasien
         document.getElementById('cancelRujukModalBtn')?.addEventListener('click', () => closeModalById('confirmRujukModal'));
         document.getElementById('rujukPatientConfirmForm')?.addEventListener('submit', (e) => {
           e.preventDefault();
-          const pwd = document.getElementById('rujukPasswordInput').value.trim();
-          const dest = document.getElementById('rujukDestinationInput').value.trim();
-          if (!currentAuthSession || !isValidUserPassword(currentAuthSession.username, pwd)) {
+          if (!currentAuthSession || !pendingRujukRecordId) return;
+          const dest = (document.getElementById('rujukDestinationInput')?.value || '').trim();
+          const pwd = (document.getElementById('rujukPasswordInput')?.value || '').trim();
+          if (!isValidUserPassword(currentAuthSession.username, pwd)) {
             document.getElementById('rujukPasswordError')?.classList.remove('hidden');
             return;
           }
@@ -6692,10 +7018,10 @@
             rec.rujukTimeWib = getWibDateParts().fullTimestampWib;
             saveLocalState();
             postToGas({ action: 'update_patient_record', record: rec });
-            showToast(`Pasien ${rec.namaPenonton} ditandai DIRUJUK ke ${dest}.`, 'warning');
+            refreshAllActiveViews();
+            showToast(`Pasien "${rec.namaPenonton}" dirujuk ke ${dest}.`, 'success');
           }
           closeModalById('confirmRujukModal');
-          refreshAllActiveViews();
         });
 
         // Modal Export CSV / PNG
@@ -6704,42 +7030,43 @@
         document.getElementById('cancelExportModalBtn')?.addEventListener('click', () => closeModalById('exportPasswordModal'));
         document.getElementById('exportPasswordForm')?.addEventListener('submit', (e) => {
           e.preventDefault();
-          const pwd = document.getElementById('exportPasswordInput').value.trim();
+          const pwd = (document.getElementById('exportPasswordInput')?.value || '').trim();
           if (!isValidSupervisorPassword(pwd)) {
             document.getElementById('exportPasswordError')?.classList.remove('hidden');
             return;
           }
-          const ev = document.getElementById('exportEventSelect').value;
-          const vn = document.getElementById('exportVenueSelect').value;
-          const lang = document.getElementById('exportLangSelect').value;
-          closeModalById('exportPasswordModal');
+          const ev = document.getElementById('exportEventSelect')?.value || '';
+          const vn = document.getElementById('exportVenueSelect')?.value || '';
+          const lang = document.getElementById('exportLangSelect')?.value || 'id';
 
           if (pendingExportType === 'csv') {
             executeCsvExport(ev, vn);
           } else if (lang === 'both') {
             executeSummaryPngExport(ev, vn, 'id');
-            setTimeout(() => executeSummaryPngExport(ev, vn, 'en'), 350);
-            showToast('Ringkasan PNG (ID & EN) berhasil diunduh.', 'success');
+            setTimeout(() => { executeSummaryPngExport(ev, vn, 'en'); }, 350);
+            showToast('Mengunduh 2 file Ringkasan PNG (ID & EN)...', 'success');
           } else {
             executeSummaryPngExport(ev, vn, lang);
             showToast('Ringkasan PNG berhasil diunduh.', 'success');
           }
+          closeModalById('exportPasswordModal');
         });
 
-        // Modal Edit Record (ROS00)
+        // Modal Edit Data Pasien (ROS00)
         document.getElementById('closeEditModalBtn')?.addEventListener('click', () => closeModalById('editRecordModal'));
         document.getElementById('cancelEditModalBtn')?.addEventListener('click', () => closeModalById('editRecordModal'));
         document.getElementById('editRecordForm')?.addEventListener('submit', (e) => {
           e.preventDefault();
+          if (!pendingEditRecordId) return;
           const rec = medicalRecords.find((r) => r.id === pendingEditRecordId);
           if (!rec) return;
 
-          const baseBox = document.getElementById('editBoxObat').value || 'BOX 01';
+          const boxObatBase = document.getElementById('editBoxObat')?.value || 'BOX 01';
           const boxAddons = [...document.querySelectorAll('[data-edit-box-addon]:checked')].map((cb) => cb.value);
 
           const meds = [];
-          const primaryDrug = document.getElementById('editNamaObat').value.trim();
-          const primaryQty = Number(document.getElementById('editJumlahObat').value) || 0;
+          const primaryDrug = (document.getElementById('editNamaObat')?.value || '').trim();
+          const primaryQty = Number(document.getElementById('editJumlahObat')?.value) || 0;
           if (primaryDrug) meds.push({ name: primaryDrug, qty: primaryQty });
           document.querySelectorAll('#editReplicatedDrugRowsContainer .replicated-drug-row').forEach((row) => {
             const name = (row.querySelector('.drug-row-name')?.value || '').trim();
@@ -6747,72 +7074,80 @@
             if (name) meds.push({ name, qty });
           });
 
-          const ttvAddons = [...document.querySelectorAll('#editTtvAddonsContainer .edit-ttv-addon-row')].map((row) => ({
-            timestampWib: (row.querySelector('.addon-time')?.value || '').trim(),
-            td: (row.querySelector('.addon-td')?.value || '').trim(),
-            nadi: (row.querySelector('.addon-nadi')?.value || '').trim(),
-            rr: (row.querySelector('.addon-rr')?.value || '').trim(),
-            spo2: (row.querySelector('.addon-spo2')?.value || '').trim(),
-            suhu: (row.querySelector('.addon-suhu')?.value || '').trim(),
-            gcs: (row.querySelector('.addon-gcs')?.value || '').trim()
-          })).filter((a) => a.td || a.nadi || a.rr || a.spo2 || a.suhu || a.gcs);
+          const ttvAddons = [];
+          document.querySelectorAll('#editTtvAddonsContainer .edit-ttv-addon-row').forEach((row) => {
+            const entry = {
+              timestampWib: (row.querySelector('.addon-time')?.value || '').trim() || getWibDateParts().fullTimestampWib,
+              td: (row.querySelector('.addon-td')?.value || '').trim(),
+              nadi: (row.querySelector('.addon-nadi')?.value || '').trim(),
+              rr: (row.querySelector('.addon-rr')?.value || '').trim(),
+              spo2: (row.querySelector('.addon-spo2')?.value || '').trim(),
+              suhu: (row.querySelector('.addon-suhu')?.value || '').trim(),
+              gcs: (row.querySelector('.addon-gcs')?.value || '').trim()
+            };
+            if (entry.td || entry.nadi || entry.rr || entry.spo2 || entry.suhu || entry.gcs) {
+              ttvAddons.push(entry);
+            }
+          });
 
-          rec.timestampWib = document.getElementById('editTimestampWib').value.trim() || rec.timestampWib;
-          rec.eventName = document.getElementById('editEventName').value.trim();
-          rec.venue = document.getElementById('editVenue').value.trim();
-          rec.namaPenonton = document.getElementById('editNamaPenonton').value.trim();
-          rec.umur = parseInt(document.getElementById('editUmur').value, 10) || '';
-          rec.jenisKelamin = document.getElementById('editJenisKelamin').value;
-          rec.domisili = document.getElementById('editDomisili').value.trim();
-          rec.kategoriTiket = document.getElementById('editKategoriTiket').value.trim();
-          rec.poskoPhase = document.getElementById('editPoskoPhase').value;
-          rec.poskoBefore = document.getElementById('editPoskoBefore').value.trim();
-          rec.poskoAfter = document.getElementById('editPoskoAfter').value.trim();
-          rec.boxObatBase = baseBox;
+          rec.timestampWib = (document.getElementById('editTimestampWib')?.value || '').trim();
+          rec.eventName = (document.getElementById('editEventName')?.value || '').trim();
+          rec.venue = (document.getElementById('editVenue')?.value || '').trim();
+          rec.namaPenonton = (document.getElementById('editNamaPenonton')?.value || '').trim();
+          rec.umur = parseInt(document.getElementById('editUmur')?.value || '', 10) || '';
+          rec.jenisKelamin = document.getElementById('editJenisKelamin')?.value || 'Laki-laki';
+          rec.domisili = (document.getElementById('editDomisili')?.value || '').trim() || '-';
+          rec.kategoriTiket = (document.getElementById('editKategoriTiket')?.value || '').trim();
+          rec.poskoPhase = document.getElementById('editPoskoPhase')?.value || 'before';
+          rec.poskoBefore = (document.getElementById('editPoskoBefore')?.value || '').trim();
+          rec.poskoAfter = (document.getElementById('editPoskoAfter')?.value || '').trim();
+          rec.boxObatBase = boxObatBase;
           rec.boxAddons = boxAddons;
-          rec.boxObat = formatCombinedBoxObat(baseBox, boxAddons);
-          rec.jenisPenyakit = document.getElementById('editJenisPenyakit').value.trim();
-          rec.mekanisme = document.getElementById('editMekanisme').value.trim();
+          rec.boxObat = formatCombinedBoxObat(boxObatBase, boxAddons);
+          rec.jenisPenyakit = (document.getElementById('editJenisPenyakit')?.value || '').trim();
+          rec.mekanisme = (document.getElementById('editMekanisme')?.value || '').trim();
           rec.ttv = {
-            td: document.getElementById('editTd').value.trim(),
-            nadi: document.getElementById('editNadi').value.trim(),
-            rr: document.getElementById('editRr').value.trim(),
-            spo2: document.getElementById('editSpo2').value.trim(),
-            suhu: document.getElementById('editSuhu').value.trim(),
-            gcs: document.getElementById('editGcs').value.trim()
+            td: (document.getElementById('editTd')?.value || '').trim(),
+            nadi: (document.getElementById('editNadi')?.value || '').trim(),
+            rr: (document.getElementById('editRr')?.value || '').trim(),
+            spo2: (document.getElementById('editSpo2')?.value || '').trim(),
+            suhu: (document.getElementById('editSuhu')?.value || '').trim(),
+            gcs: (document.getElementById('editGcs')?.value || '').trim()
           };
           rec.ttvAddons = ttvAddons;
-          rec.treatment = document.getElementById('editTreatment').value.trim();
+          rec.treatment = (document.getElementById('editTreatment')?.value || '').trim();
           rec.namaObat = meds[0]?.name || '';
           rec.jumlahObat = meds[0]?.qty || 0;
           rec.medications = meds;
-          rec.catatan = document.getElementById('editCatatan').value.trim();
-          rec.petugasUser = document.getElementById('editPetugasUser').value.trim().toUpperCase();
-          rec.petugasName = document.getElementById('editPetugasName').value.trim();
-          rec.isReferred = document.getElementById('editIsReferred').value === 'true';
-          rec.rujukDestination = document.getElementById('editRujukDestination').value.trim();
-          rec.rujukTimeWib = document.getElementById('editRujukTimeWib').value.trim();
+          rec.catatan = (document.getElementById('editCatatan')?.value || '').trim();
+          rec.petugasUser = (document.getElementById('editPetugasUser')?.value || '').trim().toUpperCase();
+          rec.petugasName = (document.getElementById('editPetugasName')?.value || '').trim();
+          rec.isReferred = document.getElementById('editIsReferred')?.value === 'true';
+          rec.rujukDestination = rec.isReferred ? (document.getElementById('editRujukDestination')?.value || '').trim() : '';
+          rec.rujukTimeWib = rec.isReferred ? (document.getElementById('editRujukTimeWib')?.value || '').trim() : '';
 
           saveLocalState();
           postToGas({ action: 'update_patient_record', record: rec });
           syncRecordToPharmacyBridge(rec);
           closeModalById('editRecordModal');
-          populateRos00EventDropdowns();
           refreshAllActiveViews();
-          showToast(`Data pasien ${rec.id} berhasil diperbarui.`, 'success');
+          showToast(`Perubahan data ${rec.id} tersimpan.`, 'success');
         });
 
-        // Modal Delete Record (ROS00)
+        // Modal Hapus Data Pasien (ROS00)
         document.getElementById('cancelDeleteBtn')?.addEventListener('click', () => closeModalById('confirmDeleteModal'));
         document.getElementById('confirmDeleteBtn')?.addEventListener('click', () => {
           if (!pendingDeleteRecordId) return;
-          medicalRecords = medicalRecords.filter((r) => r.id !== pendingDeleteRecordId);
+          const deletedId = pendingDeleteRecordId;
+          medicalRecords = medicalRecords.filter((r) => r.id !== deletedId);
+          expandedPhotocardIds.delete(deletedId);
+          expandedRujukPhotocardIds.delete(deletedId);
           saveLocalState();
-          postToGas({ action: 'delete_patient_record', id: pendingDeleteRecordId });
+          postToGas({ action: 'delete_patient_record', id: deletedId });
           pendingDeleteRecordId = null;
           closeModalById('confirmDeleteModal');
           refreshAllActiveViews();
-          showToast('Data pasien berhasil dihapus.', 'warning');
+          showToast(`Data ${deletedId} telah dihapus.`, 'warning');
         });
 
         // Modal Add-on TTV
@@ -6820,19 +7155,20 @@
         document.getElementById('cancelAddOnTtvModalBtn')?.addEventListener('click', () => closeModalById('addOnTtvModal'));
         document.getElementById('addOnTtvForm')?.addEventListener('submit', (e) => {
           e.preventDefault();
+          if (!pendingAddOnTtvRecordId) return;
           const rec = medicalRecords.find((r) => r.id === pendingAddOnTtvRecordId);
           if (!rec) return;
           const entry = {
             timestampWib: getWibDateParts().fullTimestampWib,
-            td: document.getElementById('addOnTdInput').value.trim(),
-            nadi: document.getElementById('addOnNadiInput').value.trim(),
-            rr: document.getElementById('addOnRrInput').value.trim(),
-            spo2: document.getElementById('addOnSpo2Input').value.trim(),
-            suhu: document.getElementById('addOnSuhuInput').value.trim(),
-            gcs: document.getElementById('addOnGcsInput').value.trim()
+            td: (document.getElementById('addOnTdInput')?.value || '').trim(),
+            nadi: (document.getElementById('addOnNadiInput')?.value || '').trim(),
+            rr: (document.getElementById('addOnRrInput')?.value || '').trim(),
+            spo2: (document.getElementById('addOnSpo2Input')?.value || '').trim(),
+            suhu: (document.getElementById('addOnSuhuInput')?.value || '').trim(),
+            gcs: (document.getElementById('addOnGcsInput')?.value || '').trim()
           };
           if (!entry.td && !entry.nadi && !entry.rr && !entry.spo2 && !entry.suhu && !entry.gcs) {
-            showToast('Isi minimal 1 parameter TTV ulang.', 'warning');
+            showToast('Isi minimal satu nilai TTV ulang.', 'warning');
             return;
           }
           if (!Array.isArray(rec.ttvAddons)) rec.ttvAddons = [];
@@ -6841,10 +7177,10 @@
           postToGas({ action: 'update_patient_record', record: rec });
           closeModalById('addOnTtvModal');
           refreshAllActiveViews();
-          showToast('Add-on TTV berhasil disimpan.', 'success');
+          showToast('Add-on TTV berhasil ditambahkan.', 'success');
         });
 
-        // Lightbox Controls
+        // Modal Lightbox Foto
         document.getElementById('closePhotoLightboxBtn')?.addEventListener('click', () => closeModalById('photoLightboxModal'));
         document.getElementById('prevLightboxPhotoBtn')?.addEventListener('click', () => {
           if (!lightboxPhotos.length) return;
@@ -6857,404 +7193,94 @@
           renderLightboxState();
         });
 
-        // Anti-Screenshot Shield
+        // Tutup modal saat klik area backdrop
+        ['photoLightboxModal', 'writingGuideModal', 'addOnTtvModal', 'exportPasswordModal'].forEach((id) => {
+          const el = document.getElementById(id);
+          el?.addEventListener('click', (e) => {
+            if (e.target === el) closeModalById(id);
+          });
+        });
+
+        // Dismiss Privacy Shield
         document.getElementById('dismissShieldBtn')?.addEventListener('click', () => {
+          const shield = document.getElementById('screenshotShieldOverlay');
+          shield?.classList.add('hidden');
+          shield?.classList.remove('flex');
           document.body.classList.remove('privacy-blur-active');
-          closeModalById('screenshotShieldOverlay');
         });
 
-        // Upload Foto Kejadian pada Photocard
-        document.addEventListener('change', async (e) => {
-          const inp = e.target.closest('[data-upload-photo-record]');
-          if (!inp || !inp.files || !inp.files.length) return;
-          const recordId = inp.dataset.uploadPhotoRecord;
-          const rec = medicalRecords.find((r) => r.id === recordId);
-          if (!rec) return;
-
-          const existing = getRecordPhotoUrls(rec);
-          const remainingSlots = MAX_PHOTOCARD_PHOTOS - existing.length;
-          if (remainingSlots <= 0) {
-            showToast(`Maksimal ${MAX_PHOTOCARD_PHOTOS} foto per pasien.`, 'warning');
-            inp.value = '';
-            return;
-          }
-
-          const files = [...inp.files].slice(0, remainingSlots);
-          let totalBytes = existing.reduce((s, u) => s + (u ? u.length * 0.75 : 0), 0);
-          const newUrls = [];
-          for (const file of files) {
-            const compressed = await compressImageFileForPhotocard(file);
-            if (!compressed) continue;
-            const estBytes = compressed.length * 0.75;
-            if (totalBytes + estBytes > MAX_PHOTOCARD_TOTAL_BYTES) {
-              showToast('Batas ukuran total foto (10 MB) tercapai.', 'warning');
-              break;
-            }
-            totalBytes += estBytes;
-            newUrls.push(compressed);
-          }
-
-          if (newUrls.length) {
-            rec.photoDataUrls = [...existing, ...newUrls];
-            saveLocalState();
-            postToGas({ action: 'update_patient_record', record: rec });
-            renderMedicalLogViews();
-            renderReferredLogViews();
-            showToast(`${newUrls.length} foto berhasil ditambahkan.`, 'success');
-          }
-          inp.value = '';
-        });
-
-        // Delegated click handlers untuk tombol dinamis
-        document.addEventListener('click', (e) => {
-          const fillBtn = e.target.closest('[data-fill-target]');
-          if (fillBtn) {
-            const target = document.getElementById(fillBtn.dataset.fillTarget);
-            const val = fillBtn.dataset.fillValue || '';
-            if (target) {
-              if (fillBtn.dataset.fillMode === 'append') {
-                const cur = target.value.trim();
-                if (!cur) target.value = val;
-                else if (!cur.toLowerCase().includes(val.toLowerCase())) target.value = `${cur} + ${val}`;
-              } else {
-                target.value = val;
-              }
-              if (target.id === 'jenisPenyakitInput') {
-                document.getElementById('illnessSuggestionBox')?.classList.add('hidden');
-              }
-            }
-            return;
-          }
-
-          const pickIllness = e.target.closest('[data-pick-illness]');
-          if (pickIllness) {
-            const inp = document.getElementById('jenisPenyakitInput');
-            if (inp) inp.value = pickIllness.dataset.pickIllness;
-            document.getElementById('illnessSuggestionBox')?.classList.add('hidden');
-            return;
-          }
-
-          const pickEditIllness = e.target.closest('[data-pick-edit-illness]');
-          if (pickEditIllness) {
-            const inp = document.getElementById('editJenisPenyakit');
-            if (inp) inp.value = pickEditIllness.dataset.pickEditIllness;
-            document.getElementById('editIllnessSuggestionBox')?.classList.add('hidden');
-            return;
-          }
-
-          const pickDrug = e.target.closest('[data-pick-drug]');
-          if (pickDrug) {
-            const inp = document.getElementById('namaObatInput');
-            if (inp) inp.value = pickDrug.dataset.pickDrug;
-            updateDrugUnitBadge('namaObatInput', 'jumlahObatUnitBadge');
-            document.getElementById('drugSuggestionBox')?.classList.add('hidden');
-            document.getElementById('jumlahObatInput')?.focus();
-            return;
-          }
-
-          const pickGuideIll = e.target.closest('[data-pick-guide-illness]');
-          if (pickGuideIll) {
-            const val = pickGuideIll.dataset.pickGuideIllness;
-            const inp = document.getElementById('jenisPenyakitInput');
-            if (inp && !document.body.classList.contains('auth-locked') && currentAuthSession?.username !== 'ROS00') {
-              inp.value = val;
-              showToast(`Diagnosis dipilih: ${val}`, 'info');
-            } else if (navigator.clipboard) {
-              navigator.clipboard.writeText(val).catch(() => {});
-              showToast(`Disalin: ${val}`, 'info');
-            }
-            closeModalById('writingGuideModal');
-            return;
-          }
-
-          const pickGuideTr = e.target.closest('[data-pick-guide-treatment]');
-          if (pickGuideTr) {
-            const val = pickGuideTr.dataset.pickGuideTreatment;
-            const inp = document.getElementById('treatmentInput');
-            if (inp && !document.body.classList.contains('auth-locked') && currentAuthSession?.username !== 'ROS00') {
-              const cur = inp.value.trim();
-              inp.value = cur ? (cur.toLowerCase().includes(val.toLowerCase()) ? cur : `${cur} + ${val}`) : val;
-              showToast(`Treatment ditambahkan: ${val}`, 'info');
-            } else if (navigator.clipboard) {
-              navigator.clipboard.writeText(val).catch(() => {});
-              showToast(`Disalin: ${val}`, 'info');
-            }
-            closeModalById('writingGuideModal');
-            return;
-          }
-
-          const logPageBtn = e.target.closest('[data-log-page]');
-          if (logPageBtn && !logPageBtn.disabled) {
-            logCurrentPage = parseInt(logPageBtn.dataset.logPage, 10) || 1;
-            renderMedicalLogViews();
-            return;
-          }
-
-          const rujukPageBtn = e.target.closest('[data-rujuk-page]');
-          if (rujukPageBtn && !rujukPageBtn.disabled) {
-            rujukCurrentPage = parseInt(rujukPageBtn.dataset.rujukPage, 10) || 1;
-            renderReferredLogViews();
-            return;
-          }
-
-          const switchBtn = e.target.closest('[data-switch-posko-idx]');
-          if (switchBtn) {
-            pendingSwitchPoskoIdx = parseInt(switchBtn.dataset.switchPoskoIdx, 10);
-            const cfg = activatedEventConfigs[pendingSwitchPoskoIdx];
-            if (cfg) {
-              const nextPhase = cfg.activePoskoPhase === 'after' ? 'BEFORE' : 'AFTER';
-              document.getElementById('switchPoskoModalDesc').textContent = `Alihkan status posko aktif untuk "${cfg.eventName} (${cfg.venue})" ke ${nextPhase}?`;
-              document.getElementById('switchPoskoPasswordInput').value = '';
-              document.getElementById('switchPoskoPasswordError')?.classList.add('hidden');
-              openModalById('confirmSwitchPoskoModal');
-            }
-            return;
-          }
-
-          const deactBtn = e.target.closest('[data-deactivate-idx]');
-          if (deactBtn) {
-            pendingDeactivateEventIdx = parseInt(deactBtn.dataset.deactivateIdx, 10);
-            const cfg = activatedEventConfigs[pendingDeactivateEventIdx];
-            if (cfg) {
-              document.getElementById('deactivateEventModalDesc').textContent = `Nonaktifkan event "${cfg.eventName}" di "${cfg.venue}" dari daftar aktif?`;
-              document.getElementById('deactivateEventPasswordInput').value = '';
-              document.getElementById('deactivateEventPasswordError')?.classList.add('hidden');
-              openModalById('confirmDeactivateEventModal');
-            }
-            return;
-          }
-
-          const kickBtn = e.target.closest('[data-kick-username]');
-          if (kickBtn) {
-            pendingKickUsername = kickBtn.dataset.kickUsername;
-            pendingKickDeviceId = kickBtn.dataset.kickDevice || '';
-            document.getElementById('kickDeviceModalDesc').textContent = `Keluarkan perangkat petugas ${pendingKickUsername} dari sesi input data?`;
-            document.getElementById('kickDevicePasswordInput').value = '';
-            document.getElementById('kickDevicePasswordError')?.classList.add('hidden');
-            openModalById('confirmKickDeviceModal');
-            return;
-          }
-
-          const delIcdBtn = e.target.closest('[data-delete-icd-idx]');
-          if (delIcdBtn) {
-            pendingDeleteIcdIdx = parseInt(delIcdBtn.dataset.deleteIcdIdx, 10);
-            const entry = customIcdEntries[pendingDeleteIcdIdx];
-            if (entry) {
-              document.getElementById('deleteIcdModalDesc').textContent = `Hapus kode ICD-10 [${entry.code}] ${entry.label} dari direktori?`;
-              document.getElementById('deleteIcdPasswordInput').value = '';
-              document.getElementById('deleteIcdPasswordError')?.classList.add('hidden');
-              openModalById('confirmDeleteIcdModal');
-            }
-            return;
-          }
-
-          const togglePc = e.target.closest('[data-toggle-photocard]');
-          if (togglePc) {
-            const id = togglePc.dataset.togglePhotocard;
-            if (allPhotocardsExpanded) {
-              allPhotocardsExpanded = false;
-              const btn = document.getElementById('toggleAllPhotocardsBtn');
-              if (btn) btn.textContent = 'Buka Semua Photocard';
-              getFilteredLogRecords()
-                .slice((logCurrentPage - 1) * RECORDS_PER_PAGE, logCurrentPage * RECORDS_PER_PAGE)
-                .forEach((r) => {
-                  if (r.id !== id) expandedPhotocardIds.add(r.id);
-                });
-              expandedPhotocardIds.delete(id);
-            } else if (expandedPhotocardIds.has(id)) {
-              expandedPhotocardIds.delete(id);
-            } else {
-              expandedPhotocardIds.add(id);
-            }
-            renderMedicalLogViews();
-            return;
-          }
-
-          const toggleRujukPc = e.target.closest('[data-toggle-rujuk-photocard]');
-          if (toggleRujukPc) {
-            const id = toggleRujukPc.dataset.toggleRujukPhotocard;
-            if (expandedRujukPhotocardIds.has(id)) expandedRujukPhotocardIds.delete(id);
-            else expandedRujukPhotocardIds.add(id);
-            renderReferredLogViews();
-            return;
-          }
-
-          const dlPc = e.target.closest('[data-download-photocard]');
-          if (dlPc) {
-            const id = dlPc.dataset.downloadPhotocard;
-            const rec = medicalRecords.find((r) => r.id === id);
-            if (!rec) return;
-            const langSel = document.querySelector(`[data-photocard-lang="${CSS.escape(id)}"]`);
-            const lang = langSel?.value || 'id';
-            if (lang === 'both') {
-              exportPhotocardPng(rec, 'id');
-              setTimeout(() => exportPhotocardPng(rec, 'en'), 350);
-              showToast('Photocard PNG (ID & EN) sedang diunduh.', 'success');
-            } else {
-              exportPhotocardPng(rec, lang);
-              showToast('Photocard PNG sedang diunduh.', 'success');
-            }
-            return;
-          }
-
-          const delPhoto = e.target.closest('[data-delete-photo-record]');
-          if (delPhoto) {
-            const id = delPhoto.dataset.deletePhotoRecord;
-            const idx = parseInt(delPhoto.dataset.photoIdx, 10);
-            const rec = medicalRecords.find((r) => r.id === id);
-            if (!rec) return;
-            const photos = [...getRecordPhotoUrls(rec)];
-            photos.splice(idx, 1);
-            rec.photoDataUrls = photos;
-            saveLocalState();
-            postToGas({ action: 'update_patient_record', record: rec });
-            renderMedicalLogViews();
-            renderReferredLogViews();
-            showToast('Foto dihapus dari photocard.', 'info');
-            return;
-          }
-
-          const prevPhoto = e.target.closest('[data-preview-photo-record]');
-          if (prevPhoto) {
-            openPhotoLightbox(prevPhoto.dataset.previewPhotoRecord, prevPhoto.dataset.photoIdx);
-            return;
-          }
-
-          const addOnTtvBtn = e.target.closest('[data-open-addon-ttv]');
-          if (addOnTtvBtn) {
-            const id = addOnTtvBtn.dataset.openAddonTtv;
-            const rec = medicalRecords.find((r) => r.id === id);
-            if (!rec) return;
-            pendingAddOnTtvRecordId = id;
-            document.getElementById('addOnTtvPatientDesc').textContent = `Pasien: ${rec.namaPenonton || '-'} (${rec.id})`;
-            document.getElementById('addOnTtvForm')?.reset();
-            openModalById('addOnTtvModal');
-            return;
-          }
-
-          const openRujuk = e.target.closest('[data-open-rujuk]');
-          if (openRujuk) {
-            const id = openRujuk.dataset.openRujuk;
-            const rec = medicalRecords.find((r) => r.id === id);
-            if (!rec) return;
-            pendingRujukRecordId = id;
-            document.getElementById('rujukModalPatientDesc').textContent = `Pasien: ${rec.namaPenonton || '-'} (${rec.id}) — ${rec.jenisPenyakit || '-'}`;
-            document.getElementById('rujukDestinationInput').value = '';
-            document.getElementById('rujukPasswordInput').value = '';
-            document.getElementById('rujukPasswordError')?.classList.add('hidden');
-            openModalById('confirmRujukModal');
-            return;
-          }
-
-          const editBtn = e.target.closest('[data-edit-record]');
-          if (editBtn) {
-            const rec = medicalRecords.find((r) => r.id === editBtn.dataset.editRecord);
-            if (rec) populateEditRecordModal(rec);
-            return;
-          }
-
-          const delBtn = e.target.closest('[data-delete-record]');
-          if (delBtn) {
-            const id = delBtn.dataset.deleteRecord;
-            const rec = medicalRecords.find((r) => r.id === id);
-            if (!rec) return;
-            pendingDeleteRecordId = id;
-            document.getElementById('deleteModalDesc').textContent = `Hapus permanen rekam medis "${rec.namaPenonton || '-'}" (${rec.id})?`;
-            openModalById('confirmDeleteModal');
-            return;
-          }
-        });
-
-        // Shortcut keyboard (Ctrl+H / Cmd+H untuk cycle event ROS00, PrintScreen shield, Escape tutup modal)
+        // Shortcut Keyboard (Ctrl/Cmd+H & Escape)
         document.addEventListener('keydown', (e) => {
-          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h' && currentAuthSession?.username === 'ROS00') {
+          if (e.key === 'Escape') {
+            ['photoLightboxModal', 'writingGuideModal', 'addOnTtvModal', 'exportPasswordModal'].forEach(closeModalById);
+            return;
+          }
+          if (currentAuthSession?.username === 'ROS00' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h') {
             e.preventDefault();
             cycleSupervisorEventVenue(e.shiftKey ? -1 : 1);
-            return;
-          }
-          if (e.key === 'Escape') {
-            [
-              'photoLightboxModal', 'writingGuideModal', 'confirmRujukModal',
-              'confirmSwitchPoskoModal', 'confirmDeactivateEventModal',
-              'confirmKickDeviceModal', 'exportPasswordModal', 'editRecordModal',
-              'confirmDeleteModal', 'confirmDeleteIcdModal',
-              'confirmEndInputDataModal', 'confirmEndSessionModal', 'addOnTtvModal'
-            ].forEach((mId) => closeModalById(mId));
           }
         });
 
-        document.addEventListener('keyup', (e) => {
-          if (e.key === 'PrintScreen' && !document.body.classList.contains('auth-locked')) {
-            document.body.classList.add('privacy-blur-active');
-            openModalById('screenshotShieldOverlay');
+        // Re-render status jaringan & sync otomatis
+        window.addEventListener('ros:network-status', (e) => {
+          if (e?.detail?.online) {
+            showToast('Koneksi kembali online. Menyinkronkan data...', 'info');
+            syncFromGas(true);
+          } else {
+            showToast('Koneksi terputus. Mode antrian FIFO offline aktif.', 'warning');
           }
         });
-
-        window.addEventListener('beforeprint', () => {
-          if (!document.body.classList.contains('auth-locked')) {
-            document.body.classList.add('privacy-blur-active');
-            openModalById('screenshotShieldOverlay');
-          }
-        });
-
-        // Cross-tab sync
-        window.addEventListener('storage', (e) => {
-          if (!e.key || Object.values(STORAGE_KEYS).includes(e.key)) {
-            loadLocalState();
-            applyCustomIcdEntriesToDirectory(customIcdEntries);
-            if (currentAuthSession) refreshAllActiveViews();
-            else updateLoginEventOptions();
-          }
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden && currentAuthSession) syncFromGas(true);
         });
       }
 
-      function init() {
+      // =========================================================================
+      // 18. INISIALISASI APLIKASI
+      // =========================================================================
+      function initApp() {
         if (isAppInitialized) return;
         isAppInitialized = true;
 
         loadLocalState();
+        populateBoxObatOptions('boxObatSelect', 'BOX 01');
+        populateBoxObatOptions('editBoxObat', 'BOX 01');
+
+        const activateDate = document.getElementById('ros00ActivateDateInput');
+        if (activateDate && !activateDate.value) {
+          activateDate.value = getWibDateParts().dateIso;
+        }
+
         applyCustomIcdEntriesToDirectory(customIcdEntries);
-        populateBoxObatOptions('boxObatSelect');
         startRealtimeClock();
-
-        const actDate = document.getElementById('ros00ActivateDateInput');
-        if (actDate && !actDate.value) actDate.value = getWibDateParts().dateIso;
-
         attachAllEventListeners();
-        attachSwipePagination(
-          'logSwipeContainer',
-          () => { if (logCurrentPage > 1) { logCurrentPage -= 1; renderMedicalLogViews(); } },
-          () => {
-            const totalPages = Math.max(1, Math.ceil(getFilteredLogRecords().length / RECORDS_PER_PAGE));
-            if (logCurrentPage < totalPages) { logCurrentPage += 1; renderMedicalLogViews(); }
-          }
-        );
-        attachSwipePagination(
-          'rujukSwipeContainer',
-          () => { if (rujukCurrentPage > 1) { rujukCurrentPage -= 1; renderReferredLogViews(); } },
-          () => {
-            const totalPages = Math.max(1, Math.ceil(getScopedRecordsForCurrentUser().filter((r) => Boolean(r.isReferred)).length / RECORDS_PER_PAGE));
-            if (rujukCurrentPage < totalPages) { rujukCurrentPage += 1; renderReferredLogViews(); }
-          }
-        );
+        prefillSavedLoginProfile();
 
-        if (currentAuthSession) unlockAppInterface();
-        else lockScreenTemporary('');
+        if (currentAuthSession && currentAuthSession.username) {
+          unlockAppInterface();
+        } else {
+          updateLoginEventOptions();
+        }
 
-        // Sinkronisasi awal & berkala (setiap 30 detik) di latar belakang
         syncFromGas(true);
         if (gasSyncIntervalTimer) clearInterval(gasSyncIntervalTimer);
         gasSyncIntervalTimer = setInterval(() => {
-          if (window.isAppOnline && !window.isAppOnline()) return;
-          syncFromGas(true);
-        }, 30000);
+          if (!document.hidden) syncFromGas(true);
+        }, 20000);
       }
 
       if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', init);
+        document.addEventListener('DOMContentLoaded', initApp);
       } else {
-        init();
+        initApp();
       }
+
+      // Pastikan Pie Chart dirender ulang dengan D3 setelah script defer selesai dimuat
+      window.addEventListener('load', () => {
+        if (currentAuthSession && window.d3) {
+          renderStatsAndCharts();
+        }
+      });
     })();
   </script>
 </body>
