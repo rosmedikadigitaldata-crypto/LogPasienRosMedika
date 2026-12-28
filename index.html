@@ -3297,6 +3297,7 @@
         ACTIVATED_EVENTS: 'ros_log_pasien_activated_events_v3',
         ACTIVE_SESSIONS: 'ros_log_pasien_active_sessions_v3',
         CUSTOM_ICD: 'ros_log_pasien_custom_icd_v1',
+        DELETED_CUSTOM_ICD: 'ros_log_pasien_deleted_icd_v1',
         SAVED_LOGIN_PROFILE: 'ros_log_pasien_saved_login_v3',
         CURRENT_AUTH: 'ros_log_pasien_auth_session_v3',
         DEVICE_ID: 'ros_log_pasien_device_id_v3',
@@ -3646,12 +3647,112 @@
         return name ? [{ name, qty }] : [];
       }
 
-      function getRecordPhotoUrls(rec) {
-        if (Array.isArray(rec?.photoDataUrls) && rec.photoDataUrls.length) return rec.photoDataUrls.filter(Boolean);
-        if (Array.isArray(rec?.photoUrls) && rec.photoUrls.length) return rec.photoUrls.filter(Boolean);
-        if (typeof rec?.photoDataUrl === 'string' && rec.photoDataUrl.trim()) return [rec.photoDataUrl.trim()];
+      function getDriveFileIdFromUrl(url) {
+        const s = String(url || '').trim();
+        if (!s) return '';
+        const patterns = [
+          /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,})/i,
+          /lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{10,})/i,
+          /[?&]id=([a-zA-Z0-9_-]{10,})/i
+        ];
+        for (const rx of patterns) {
+          const m = s.match(rx);
+          if (m && m[1]) return m[1];
+        }
+        return '';
+      }
+
+      function normalizePhotoSource(rawUrl) {
+        const s = String(rawUrl || '').trim();
+        if (!s) return '';
+
+        if (/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(s)) {
+          const commaIdx = s.indexOf(',');
+          if (commaIdx === -1) return '';
+          const payload = s.slice(commaIdx + 1).trim();
+          // Tolak base64 yang jelas kosong / terpotong terlalu pendek / mengandung ellipsis
+          if (payload.length < 80 || payload.includes('...')) return '';
+          return s;
+        }
+
+        const driveId = getDriveFileIdFromUrl(s);
+        if (driveId) {
+          return `https://drive.google.com/thumbnail?id=${driveId}&sz=w1200`;
+        }
+
+        if (/^https?:\/\//i.test(s)) return s;
+        return '';
+      }
+
+      function parsePhotoFieldToArray(val) {
+        if (!val) return [];
+        if (Array.isArray(val)) return val;
+        if (typeof val !== 'string') return [];
+        const s = val.trim();
+        if (!s) return [];
+        if (s.startsWith('[')) {
+          try {
+            const parsed = JSON.parse(s);
+            return Array.isArray(parsed) ? parsed : [];
+          } catch {
+            return [];
+          }
+        }
+        // Jangan split dengan ',' biasa karena data:image/...;base64, mengandung koma
+        if (s.includes('data:image/')) {
+          return s.split(/\s*\|\|\s*|\s*;\s*(?=data:image\/|https?:)|\r?\n/).map((x) => x.trim()).filter(Boolean);
+        }
+        if (/^https?:\/\//i.test(s)) {
+          return s.split(/\s*\|\|\s*|[\r\n,]+/).map((x) => x.trim()).filter(Boolean);
+        }
         return [];
       }
+
+      function getRecordPhotoUrls(rec) {
+        if (!rec || typeof rec !== 'object') return [];
+        // Prioritaskan slot gabungan photoDataUrls jika ada, lalu fallback ke photoUrls dari server/Drive
+        const primary = parsePhotoFieldToArray(rec.photoDataUrls)
+          .concat(parsePhotoFieldToArray(rec.photoDataUrl))
+          .map(normalizePhotoSource)
+          .filter(Boolean);
+
+        const secondary = parsePhotoFieldToArray(rec.photoUrls)
+          .concat(parsePhotoFieldToArray(rec.photoUrl))
+          .map(normalizePhotoSource)
+          .filter(Boolean);
+
+        const baseList = primary.length ? primary : secondary;
+        const seen = new Set();
+        const out = [];
+        baseList.forEach((u) => {
+          if (u && !seen.has(u)) {
+            seen.add(u);
+            out.push(u);
+          }
+        });
+        return out.slice(0, MAX_PHOTOCARD_PHOTOS);
+      }
+
+      window.__rosHandlePhotoError = function (imgEl) {
+        if (!imgEl) return;
+        const step = Number(imgEl.dataset.fallbackStep || '0');
+        const driveId = imgEl.dataset.driveId || getDriveFileIdFromUrl(imgEl.getAttribute('src') || '');
+        if (driveId) {
+          if (step === 0) {
+            imgEl.dataset.fallbackStep = '1';
+            imgEl.src = `https://lh3.googleusercontent.com/d/${driveId}=w1200`;
+            return;
+          }
+          if (step === 1) {
+            imgEl.dataset.fallbackStep = '2';
+            imgEl.src = `https://drive.google.com/uc?export=view&id=${driveId}`;
+            return;
+          }
+        }
+        // Tampilkan SVG placeholder bila foto benar-benar rusak / akses Drive dibatasi
+        imgEl.onerror = null;
+        imgEl.src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='160' viewBox='0 0 240 160'%3E%3Crect width='240' height='160' fill='%230B0642'/%3E%3Ctext x='50%25' y='48%25' fill='%23FCA5A5' font-family='sans-serif' font-size='13' font-weight='bold' text-anchor='middle'%3EFoto gagal dimuat%3C/text%3E%3Ctext x='50%25' y='64%25' fill='%23BAE6FD' font-family='sans-serif' font-size='10' text-anchor='middle'%3ECek akses/koneksi%3C/text%3E%3C/svg%3E";
+      };
 
       function formatDrugLabelWithUnit(name) {
         const target = ROSMEDIKA_DRUGS.find((d) => d.name.toLowerCase() === String(name || '').trim().toLowerCase());
@@ -3748,14 +3849,23 @@
       }
 
       function saveLocalState() {
+        // Simpan key kecil yang kritis LEBIH DULU agar tidak ikut gagal saat foto base64 memenuhi kuota
+        try { localStorage.setItem(STORAGE_KEYS.CUSTOM_ICD, JSON.stringify(customIcdEntries)); } catch {}
+        try { localStorage.setItem(STORAGE_KEYS.ACTIVATED_EVENTS, JSON.stringify(activatedEventConfigs)); } catch {}
+        try { localStorage.setItem(STORAGE_KEYS.ACTIVE_SESSIONS, JSON.stringify(activeStaffSessions)); } catch {}
+        try {
+          if (currentAuthSession) sessionStorage.setItem(STORAGE_KEYS.CURRENT_AUTH, JSON.stringify(currentAuthSession));
+          else sessionStorage.removeItem(STORAGE_KEYS.CURRENT_AUTH);
+        } catch {}
+
         try {
           localStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(medicalRecords));
         } catch {
-          // Jika kuota localStorage penuh karena data foto base64, simpan versi ringan
           try {
             localStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(stripHeavyPhotosForCache(medicalRecords)));
           } catch {}
         }
+      }
         try { localStorage.setItem(STORAGE_KEYS.ACTIVATED_EVENTS, JSON.stringify(activatedEventConfigs)); } catch {}
         try { localStorage.setItem(STORAGE_KEYS.ACTIVE_SESSIONS, JSON.stringify(activeStaffSessions)); } catch {}
         try { localStorage.setItem(STORAGE_KEYS.CUSTOM_ICD, JSON.stringify(customIcdEntries)); } catch {}
@@ -3941,13 +4051,89 @@
         (Array.isArray(serverRecords) ? serverRecords : []).forEach((r) => {
           if (r && r.id) map.set(r.id, r);
         });
-        // Pertahankan record lokal yang belum tercatat di server (mis. baru diinput / masih di antrean offline)
-        (Array.isArray(localRecords) ? localRecords : []).forEach((r) => {
-          if (r && r.id && !map.has(r.id)) {
-            map.set(r.id, r);
+        (Array.isArray(localRecords) ? localRecords : []).forEach((localRec) => {
+          if (!localRec || !localRec.id) return;
+          if (!map.has(localRec.id)) {
+            map.set(localRec.id, localRec);
+            return;
+          }
+          // Jangan timpa foto lokal valid jika server belum menerima/mengembalikan foto
+          const srvRec = map.get(localRec.id);
+          const srvPhotos = getRecordPhotoUrls(srvRec);
+          const locPhotos = getRecordPhotoUrls(localRec);
+          if (locPhotos.length > srvPhotos.length && (localRec._photoPendingSync || srvPhotos.length === 0)) {
+            map.set(localRec.id, {
+              ...srvRec,
+              photoDataUrls: locPhotos,
+              photoUrls: parsePhotoFieldToArray(srvRec.photoUrls).length ? srvRec.photoUrls : (localRec.photoUrls || []),
+              _photoPendingSync: true
+            });
           }
         });
         return [...map.values()];
+      }
+
+      async function compressImageFileForPhotocard(file, maxWidth = 960, quality = 0.68) {
+        if (!file || !String(file.type || '').startsWith('image/')) return null;
+
+        let bitmap = null;
+        let fallbackImg = null;
+        try {
+          if (typeof createImageBitmap === 'function') {
+            // Memperbaiki orientasi EXIF otomatis dari kamera HP (iOS/Android)
+            bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+          }
+        } catch {
+          bitmap = null;
+        }
+
+        if (!bitmap) {
+          fallbackImg = await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+              const img = new Image();
+              img.onload = () => resolve(img);
+              img.onerror = () => resolve(null);
+              img.src = e.target.result;
+            };
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(file);
+          });
+          if (!fallbackImg) return null;
+        }
+
+        const srcW = bitmap ? bitmap.width : fallbackImg.width;
+        const srcH = bitmap ? bitmap.height : fallbackImg.height;
+        if (!srcW || !srcH) {
+          if (bitmap && bitmap.close) bitmap.close();
+          return null;
+        }
+
+        let w = srcW;
+        let h = srcH;
+        if (w > maxWidth) {
+          h = Math.round((h * maxWidth) / w);
+          w = maxWidth;
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        // Isi background putih agar PNG transparan tidak menjadi hitam
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(bitmap || fallbackImg, 0, 0, w, h);
+        if (bitmap && bitmap.close) bitmap.close();
+
+        // Turunkan kualitas bertahap bila ukuran masih terlalu besar (> ~350 KB base64)
+        let q = quality;
+        let dataUrl = canvas.toDataURL('image/jpeg', q);
+        while (dataUrl.length > 480000 && q > 0.35) {
+          q = Math.max(0.35, q - 0.1);
+          dataUrl = canvas.toDataURL('image/jpeg', q);
+        }
+        return dataUrl;
       }
 
       function syncStaffActivePoskoFromConfig() {
@@ -5157,8 +5343,15 @@
           ? `<div class="grid grid-cols-3 sm:grid-cols-5 gap-2">
               ${photos.map((src, i) => `
                 <div class="relative overflow-hidden rounded-xl border border-white/40 bg-[#0B0642]">
-                  <img src="${escapeHtml(src)}" alt="Foto ${i + 1}" data-preview-photo-record="${escapeHtml(rec.id)}" data-photo-idx="${i}" class="h-16 w-full object-cover cursor-pointer" />
-                  <button type="button" data-delete-photo-record="${escapeHtml(rec.id)}" data-photo-idx="${i}" class="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-black cursor-pointer">&times;</button>
+                  <img 
+                  src="${escapeHtml(src)}"
+                  data-drive-id="${escapeHtml(getDriveFileIdFromUrl(src))}"
+                  data-preview-photo-record="${escapeHtml(rec.id)}"data-photo-idx="${i}"
+                  loading="lazy"
+                  decoding="async"
+                  onerror="window.__rosHandlePhotoError(this)"
+                  alt="Foto ${i + 1}"
+                  class="h-16 w-full object-cover cursor-pointer">&times;</button>
                 </div>
               `).join('')}
             </div>`
@@ -5595,14 +5788,39 @@
         ctx.restore();
       }
 
-      function loadImageSafeForCanvas(src) {
+      function loadSingleImageForCanvas(src, useCrossOrigin) {
         return new Promise((resolve) => {
           const img = new Image();
-          img.crossOrigin = 'anonymous';
-          img.onload = () => resolve(img);
+          if (useCrossOrigin) img.crossOrigin = 'anonymous';
+          img.onload = () => resolve(img.naturalWidth > 0 ? img : null);
           img.onerror = () => resolve(null);
           img.src = src;
         });
+      }
+
+      async function loadImageSafeForCanvas(src) {
+        const normalized = normalizePhotoSource(src);
+        if (!normalized) return null;
+
+        // Data URL tidak boleh dipaksa crossOrigin='anonymous' pada beberapa Safari/WebView
+        if (normalized.startsWith('data:')) {
+          return await loadSingleImageForCanvas(normalized, false);
+        }
+
+        const driveId = getDriveFileIdFromUrl(normalized);
+        const candidates = driveId
+          ? [
+              `https://lh3.googleusercontent.com/d/${driveId}=w1200`,
+              `https://drive.google.com/thumbnail?id=${driveId}&sz=w1200`,
+              normalized
+            ]
+          : [normalized];
+
+        for (const url of candidates) {
+          const img = await loadSingleImageForCanvas(url, true);
+          if (img) return img;
+        }
+        return null;
       }
 
       async function exportPhotocardPng(record, lang = 'id') {
@@ -5903,6 +6121,23 @@
       // =========================================================================
       function renderLightboxState() {
         const img = document.getElementById('photoLightboxImg');
+        const url = lightboxPhotos[lightboxIndex] || '';
+        const driveId = getDriveFileIdFromUrl(url);
+        if (img) {
+          img.dataset.fallbackStep = '0';
+          img.dataset.driveId = driveId;
+          img.onerror = function () { window.__rosHandlePhotoError(this); };
+          img.src = url;
+        }
+        if (title) title.textContent = `${lightboxBaseTitle} (${lightboxIndex + 1}/${lightboxPhotos.length})`;
+        const multi = lightboxPhotos.length > 1;
+        prevBtn?.classList.toggle('hidden', !multi);
+        nextBtn?.classList.toggle('hidden', !multi);
+        if (driveLink) {
+          const isHttp = /^https?:\/\//i.test(url);
+          driveLink.classList.toggle('hidden', !isHttp);
+          if (isHttp) driveLink.href = driveId ? `https://drive.google.com/drive/folders/1cpwDdM5ze8qfzX0ZbOFo9to_bdPrnpbX?usp=drive_link/file/d/${driveId}/view` : url;
+        }
         const title = document.getElementById('photoLightboxTitle');
         const prevBtn = document.getElementById('prevLightboxPhotoBtn');
         const nextBtn = document.getElementById('nextLightboxPhotoBtn');
@@ -7091,10 +7326,311 @@
               showToast('Photocard PNG (ID & EN) sedang diunduh.', 'success');
             } else {
               exportPhotocardPng(rec, lang);
-              showToast('Photocard PNG sedang diunduh.', 'success');
-            }
-            return;
+              function wrapCanvasLines(ctx, text, maxWidth, maxLines = 4) {
+        const raw = String(text || '-').replace(/\s+/g, ' ').trim() || '-';
+        const words = raw.split(' ');
+        const lines = [];
+        let current = '';
+
+        for (let i = 0; i < words.length; i++) {
+          const word = words[i];
+          const candidate = current ? `${current} ${word}` : word;
+          if (ctx.measureText(candidate).width <= maxWidth) {
+            current = candidate;
+            continue;
           }
+          if (current) {
+            lines.push(current);
+            current = '';
+          }
+          // Pecah kata tunggal yang terlalu panjang agar tidak keluar border
+          if (ctx.measureText(word).width > maxWidth) {
+            let chunk = '';
+            for (const ch of word) {
+              if (ctx.measureText(chunk + ch).width <= maxWidth) chunk += ch;
+              else {
+                lines.push(chunk);
+                chunk = ch;
+              }
+            }
+            current = chunk;
+          } else {
+            current = word;
+          }
+        }
+        if (current) lines.push(current);
+
+        if (lines.length > maxLines) {
+          const kept = lines.slice(0, maxLines);
+          kept[maxLines - 1] = truncateCanvasText(ctx, kept[maxLines - 1] + '...', maxWidth);
+          return kept;
+        }
+        return lines;
+      }
+
+      function buildPhotoGridLayout(count, startX, startY, totalW) {
+        const gap = 12;
+        const slots = [];
+        if (count <= 0) return { slots, gridHeight: 0 };
+
+        if (count === 1) {
+          slots.push({ x: startX, y: startY, w: totalW, h: 380 });
+          return { slots, gridHeight: 380 };
+        }
+        if (count === 2) {
+          const w = Math.floor((totalW - gap) / 2);
+          slots.push({ x: startX, y: startY, w, h: 290 });
+          slots.push({ x: startX + w + gap, y: startY, w, h: 290 });
+          return { slots, gridHeight: 290 };
+        }
+        if (count === 3) {
+          const w = Math.floor((totalW - gap * 2) / 3);
+          for (let i = 0; i < 3; i++) {
+            slots.push({ x: startX + i * (w + gap), y: startY, w, h: 230 });
+          }
+          return { slots, gridHeight: 230 };
+        }
+        if (count === 4) {
+          const w = Math.floor((totalW - gap) / 2);
+          const h = 240;
+          for (let i = 0; i < 4; i++) {
+            const row = Math.floor(i / 2);
+            const col = i % 2;
+            slots.push({ x: startX + col * (w + gap), y: startY + row * (h + gap), w, h });
+          }
+          return { slots, gridHeight: h * 2 + gap };
+        }
+        // 5 foto: 3 di baris atas, 2 di baris bawah agar rasio tidak gepeng/terpotong
+        const h = 220;
+        const wTop = Math.floor((totalW - gap * 2) / 3);
+        const wBot = Math.floor((totalW - gap) / 2);
+        for (let i = 0; i < 3; i++) {
+          slots.push({ x: startX + i * (wTop + gap), y: startY, w: wTop, h });
+        }
+        for (let i = 0; i < 2; i++) {
+          slots.push({ x: startX + i * (wBot + gap), y: startY + h + gap, w: wBot, h });
+        }
+        return { slots, gridHeight: h * 2 + gap };
+      }
+
+      async function exportPhotocardPng(record, lang = 'id') {
+        const photos = getRecordPhotoUrls(record);
+        const width = 920;
+        const padX = 64;
+        const contentW = width - padX * 2; // 792px
+        const isEn = lang === 'en';
+        const isBi = lang === 'bilingual';
+        const lbl = (idText, enText) => (isEn ? enText : (isBi ? `${idText} / ${enText}` : idText));
+
+        // PASS 1: Hitung tinggi setiap baris & teks multi-baris SEBELUM membuat ukuran kanvas
+        const mCanvas = document.createElement('canvas');
+        const mCtx = mCanvas.getContext('2d');
+        mCtx.font = '800 18px Inter, sans-serif';
+
+        const topRowsRaw = [
+          {
+            left: { label: lbl('Nama Pasien', 'Patient Name'), value: record.namaPenonton || '-' },
+            right: { label: lbl('Umur / Jenis Kelamin', 'Age / Gender'), value: `${record.umur || '-'} / ${translateTextAuto(record.jenisKelamin, lang)}` }
+          },
+          {
+            left: { label: lbl('Kategori Tiket', 'Ticket Category'), value: record.kategoriTiket || '-' },
+            right: { label: lbl('Domisili', 'City'), value: record.domisili || '-' }
+          },
+          {
+            left: { label: lbl('Posko', 'Medical Post'), value: `${record.poskoPhase === 'after' ? (record.poskoAfter || '-') : (record.poskoBefore || '-')} (${record.poskoPhase || 'before'})` },
+            right: { label: lbl('Kotak Obat', 'Med Box'), value: record.boxObat || '-' }
+          }
+        ];
+
+        let curY = 192;
+        const topRowsLayout = topRowsRaw.map((row) => {
+          const leftLines = wrapCanvasLines(mCtx, row.left.value, 390, 2);
+          const rightLines = wrapCanvasLines(mCtx, row.right.value, 370, 2);
+          const maxLineCount = Math.max(leftLines.length, rightLines.length);
+          const y = curY;
+          curY += Math.max(66, 24 + maxLineCount * 23 + 18);
+          return {
+            y,
+            left: { ...row.left, lines: leftLines },
+            right: { ...row.right, lines: rightLines }
+          };
+        });
+
+        const ttvY = curY;
+        curY = ttvY + 62 + 30;
+
+        const detailBlocksRaw = [
+          { label: lbl('Diagnosis / Keluhan', 'Diagnosis / Complaint'), value: translateTextAuto(record.jenisPenyakit, lang), maxLines: 3 },
+          { label: lbl('Mekanisme Kejadian', 'Mechanism'), value: record.mekanisme || '-', maxLines: 3 },
+          { label: lbl('Treatment & Tindakan', 'Treatment'), value: record.treatment || '-', maxLines: 4 },
+          { label: lbl('Obat Diberikan', 'Medications'), value: formatMedicationsSummary(record), maxLines: 5 },
+          { label: lbl('Catatan / Petugas', 'Notes / Staff'), value: `${record.catatan || '-'} • ${record.petugasName || record.petugasUser || '-'} (${record.petugasUser || '-'})`, maxLines: 3 }
+        ];
+
+        const detailBlocksLayout = detailBlocksRaw.map((blk) => {
+          const lines = wrapCanvasLines(mCtx, blk.value, contentW, blk.maxLines);
+          const y = curY;
+          curY += 24 + lines.length * 24 + 18;
+          return { ...blk, y, lines };
+        });
+
+        let photoHeadingY = 0;
+        let photoLayout = { slots: [], gridHeight: 0 };
+        if (photos.length > 0) {
+          photoHeadingY = curY + 8;
+          const photoStartY = photoHeadingY + 18;
+          photoLayout = buildPhotoGridLayout(photos.length, padX, photoStartY, contentW);
+          curY = photoStartY + photoLayout.gridHeight + 28;
+        }
+
+        const footerY = curY + 14;
+        const height = footerY + 54;
+
+        // PASS 2: Gambar kanvas dengan tinggi dinamis tanpa ada elemen bertumpuk
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+
+        const bgGrad = ctx.createRadialGradient(width / 2, height / 2, 60, width / 2, height / 2, Math.max(width, height));
+        bgGrad.addColorStop(0, '#3B65C2');
+        bgGrad.addColorStop(0.55, '#192B63');
+        bgGrad.addColorStop(1, '#13224E');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        drawCanvasRoundedRect(ctx, 32, 32, width - 64, height - 64, 28);
+        ctx.fillStyle = 'rgba(25, 43, 99, 0.85)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        // Header bar
+        drawCanvasRoundedRect(ctx, 32, 32, width - 64, 128, 28);
+        ctx.fillStyle = '#2563EB';
+        ctx.fill();
+
+        drawRosBrandLogoOnCanvas(ctx, 62, 56, 0.34);
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '800 22px Inter, sans-serif';
+        drawOutlinedCanvasText(ctx, truncateCanvasText(ctx, `${record.eventName || '-'} • ${record.venue || '-'}`, 460), 210, 88);
+        ctx.font = '700 15px JetBrains Mono, monospace';
+        ctx.fillStyle = '#E0F2FE';
+        drawOutlinedCanvasText(ctx, `${record.id} | ${record.timestampWib || '-'}`, 210, 118);
+
+        const statusTxt = record.isReferred ? lbl('DIRUJUK', 'REFERRED') : lbl('SELESAI', 'COMPLETED');
+        drawCanvasRoundedRect(ctx, width - 210, 68, 150, 42, 21);
+        ctx.fillStyle = record.isReferred ? '#DC2626' : '#10B981';
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '900 15px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        drawOutlinedCanvasText(ctx, statusTxt, width - 135, 95);
+        ctx.textAlign = 'left';
+
+        const drawMultiLineField = (label, lines, x, fy, maxW, lineStep = 24) => {
+          ctx.fillStyle = '#BAE6FD';
+          ctx.font = '800 12px Inter, sans-serif';
+          drawOutlinedCanvasText(ctx, label.toUpperCase(), x, fy, maxW, 2);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '800 18px Inter, sans-serif';
+          lines.forEach((line, idx) => {
+            drawOutlinedCanvasText(ctx, line, x, fy + 24 + idx * lineStep, maxW, 2.5);
+          });
+        };
+
+        topRowsLayout.forEach((row) => {
+          drawMultiLineField(row.left.label, row.left.lines, padX, row.y, 390, 23);
+          drawMultiLineField(row.right.label, row.right.lines, 486, row.y, 370, 23);
+        });
+
+        // Strip TTV (6 kotak x 122px + 5 gap x 12px = 792px pas)
+        const t = record.ttv || {};
+        const ttvPairs = [
+          ['TD / BP', t.td],
+          ['Nadi / HR', t.nadi],
+          ['RR', t.rr],
+          ['SpO2', t.spo2],
+          ['Suhu / Temp', t.suhu],
+          ['GCS', t.gcs]
+        ];
+        ttvPairs.forEach((pair, idx) => {
+          const bx = padX + idx * 134;
+          drawCanvasRoundedRect(ctx, bx, ttvY, 122, 62, 12);
+          ctx.fillStyle = 'rgba(255,255,255,0.10)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#BAE6FD';
+          ctx.font = '800 11px Inter, sans-serif';
+          drawOutlinedCanvasText(ctx, pair[0], bx + 61, ttvY + 22, 110, 2);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '800 15px JetBrains Mono, monospace';
+          drawOutlinedCanvasText(ctx, truncateCanvasText(ctx, pair[1] || '-', 108), bx + 61, ttvY + 46, 108, 2);
+        });
+        ctx.textAlign = 'left';
+
+        detailBlocksLayout.forEach((blk) => {
+          drawMultiLineField(blk.label, blk.lines, padX, blk.y, contentW, 24);
+        });
+
+        // Foto Kejadian (mode CONTAIN — tidak terpotong & pasti di bawah Catatan/Petugas)
+        if (photos.length > 0) {
+          ctx.fillStyle = '#BAE6FD';
+          ctx.font = '800 12px Inter, sans-serif';
+          drawOutlinedCanvasText(ctx, `${lbl('Foto Kejadian', 'Incident Photos').toUpperCase()} (${photos.length})`, padX, photoHeadingY, contentW, 2);
+
+          for (let i = 0; i < photoLayout.slots.length; i++) {
+            const slot = photoLayout.slots[i];
+            drawCanvasRoundedRect(ctx, slot.x, slot.y, slot.w, slot.h, 16);
+            ctx.save();
+            ctx.clip();
+            ctx.fillStyle = '#0B0642';
+            ctx.fillRect(slot.x, slot.y, slot.w, slot.h);
+
+            const img = await loadImageSafeForCanvas(photos[i]);
+            if (img && img.width > 0 && img.height > 0) {
+              const innerPad = 6;
+              const innerW = slot.w - innerPad * 2;
+              const innerH = slot.h - innerPad * 2;
+              // Math.min (CONTAIN) agar seluruh isi foto tampil utuh tanpa terpotong
+              const scale = Math.min(innerW / img.width, innerH / img.height);
+              const dw = img.width * scale;
+              const dh = img.height * scale;
+              ctx.drawImage(img, slot.x + (slot.w - dw) / 2, slot.y + (slot.h - dh) / 2, dw, dh);
+            } else {
+              ctx.fillStyle = '#FCA5A5';
+              ctx.font = '700 14px Inter, sans-serif';
+              ctx.textAlign = 'center';
+              drawOutlinedCanvasText(ctx, lbl('Foto gagal dimuat', 'Photo failed to load'), slot.x + slot.w / 2, slot.y + slot.h / 2 + 5, slot.w - 20, 2);
+              ctx.textAlign = 'left';
+            }
+            ctx.restore();
+
+            drawCanvasRoundedRect(ctx, slot.x, slot.y, slot.w, slot.h, 16);
+            ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+        }
+
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        ctx.font = '700 13px Inter, sans-serif';
+        drawOutlinedCanvasText(ctx, `ROS Medical Event Log • ${getWibDateParts().fullTimestampWib}`, padX, footerY);
+
+        try {
+          const langSuffix = lang === 'en' ? '_EN' : (lang === 'bilingual' ? '_ID_EN' : '_ID');
+          const link = document.createElement('a');
+          link.download = `ROS_Photocard_${record.id}${langSuffix}.png`;
+          link.href = canvas.toDataURL('image/png');
+          link.click();
+        } catch (err) {
+          showToast('Gagal mengekspor PNG (cek akses CORS foto Drive).', 'error');
+        }
 
           const delPhoto = e.target.closest('[data-delete-photo-record]');
           if (delPhoto) {
