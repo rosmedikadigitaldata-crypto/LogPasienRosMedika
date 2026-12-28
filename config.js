@@ -58,7 +58,7 @@
       LOCALE: 'id-ID',
       TIMEZONE: 'Asia/Jakarta',
       DEPLOYMENT_MODE: 'STATIC_GITHUB_PAGES',
-      FRONTEND_ENTRY: 'index (8).html',
+      FRONTEND_ENTRY: 'https://rosmedikadigitaldata-crypto.github.io/LogPasienRosMedika/?',
       READ_ONLY_MODE: false,
       DATA_SYNC_POLICY: 'FULL_READ_WRITE_SYNC',
       SOURCE_FILES_READ_ONLY: false,
