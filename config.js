@@ -149,7 +149,7 @@
     // -------------------------------------------------------------------------
     AUTH: {
       SUPERVISOR_USERNAME: 'ROS00',
-      SUPERVISOR_PASSWORDS: ['majubersama08', 'ROS00@2026', 'ROSADMIN2026', 'ADMINROS'],
+      SUPERVISOR_PASSWORDS: ['majubersama08','ADMINROS'],
       STAFF_USERNAMES: Array.from({ length: 40 }, function (_, i) {
         return 'ROS' + String(i + 1).padStart(2, '0');
       }),
