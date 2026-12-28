@@ -953,7 +953,7 @@
               User Petugas
             </label>
             <select id="loginUsername" class="ros-input w-full px-3.5 py-2.5 text-sm font-bold">
-              <option value="ROS00">ROS00</option>
+              <option value="ROS00">majubersama08</option>
               <option value="ROS01" selected>ROS01</option>
               <option value="ROS02">ROS02</option>
               <option value="ROS03">ROS03</option>
@@ -7891,7 +7891,34 @@
         document.getElementById('exportEventSelect')?.addEventListener('change', populateExportVenueOptions);
         document.getElementById('closeExportModalBtn')?.addEventListener('click', () => closeModalById('exportPasswordModal'));
         document.getElementById('cancelExportModalBtn')?.addEventListener('click', () => closeModalById('exportPasswordModal'));
-        document.getElementById('exportPasswordForm')?.addEventListener('submit', (e) => {
+        async function executeSummaryPngExport(ev, vn, lang = 'id') {
+          const targetEv = String(ev || '').trim().toLowerCase();
+          const targetVn = String(vn || '').trim().toLowerCase();
+
+          const filteredRecords = (Array.isArray(medicalRecords) ? medicalRecords : []).filter((r) => {
+            if (!r) return false;
+            const matchEv = !targetEv || String(r.eventName || '').trim().toLowerCase() === targetEv;
+            const matchVn = !targetVn || String(r.venue || '').trim().toLowerCase() === targetVn;
+            return matchEv && matchVn;
+          });
+
+          if (!filteredRecords.length) {
+            showToast('Tidak ada data pasien untuk event/venue yang dipilih.', 'warning');
+            return false;
+          }
+
+          const allEvLabel = lang === 'en' ? 'All Events' : (lang === 'bilingual' ? 'Semua Event / All Events' : 'Semua Event');
+          const allVnLabel = lang === 'en' ? 'All Venues' : (lang === 'bilingual' ? 'Semua Venue / All Venues' : 'Semua Venue');
+
+          await exportPatientLogReportPng(filteredRecords, {
+            lang: lang || 'id',
+            eventName: ev || allEvLabel,
+            venue: vn || allVnLabel
+          });
+          return true;
+        }
+        
+        document.getElementById('exportPasswordForm')?.addEventListener('submit', async (e) => { 
           e.preventDefault();
           const pwd = (document.getElementById('exportPasswordInput')?.value || '').trim();
           if (!isValidSupervisorPassword(pwd)) {
@@ -7904,15 +7931,31 @@
 
           if (pendingExportType === 'csv') {
             executeCsvExport(ev, vn);
-          } else if (lang === 'both') {
-            executeSummaryPngExport(ev, vn, 'id');
-            setTimeout(() => { executeSummaryPngExport(ev, vn, 'en'); }, 350);
-            showToast('Mengunduh 2 file Ringkasan PNG (ID & EN)...', 'success');
-          } else {
-            executeSummaryPngExport(ev, vn, lang);
-            showToast('Ringkasan PNG berhasil diunduh.', 'success');
+            closeModalById('exportPasswordModal');
+            return;
           }
+
           closeModalById('exportPasswordModal');
+
+          try {
+            if (lang === 'both') {
+              const okId = await executeSummaryPngExport(ev, vn, 'id');
+              if (!okId) return;
+              await new Promise((resolve) => setTimeout(resolve, 400));
+              const okEn = await executeSummaryPngExport(ev, vn, 'en');
+              if (okEn) {
+                showToast('Mengunduh 2 file Ringkasan PNG (ID & EN)...', 'success');
+              }
+            } else {
+              const ok = await executeSummaryPngExport(ev, vn, lang);
+              if (ok) {
+                showToast('Ringkasan PNG berhasil diunduh.', 'success');
+              }
+            }
+          } catch (err) {
+            console.error('Export PNG gagal:', err);
+            showToast('Gagal mengunduh Ringkasan PNG.', 'error');
+          }
         });
 
         // Modal Edit Data Pasien (ROS00)
